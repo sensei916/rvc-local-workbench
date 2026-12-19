@@ -1,0 +1,9 @@
+# 资料与许可
+
+- 参考 sensei916 的[白名单引擎](https://github.com/sensei916/sensei916.github.io/tree/main/assets/rvc-engine)、[模型清单](https://github.com/sensei916/sensei916.github.io/blob/main/assets/rvc-models.json)、[参考音域](https://github.com/sensei916/sensei916.github.io/blob/main/assets/rvc-voice-ranges.json)、[参数规则](https://github.com/sensei916/sensei916.github.io/blob/main/assets/rvc-auto-parameters.js) 和白名单音频算法的输入输出约定。声线目录依据版本 23 整理，保留名称、归类、模型参数、摘要和匹配参考值的事实信息。未复制旧站界面、原文简介、角色素材、权重或录音。目录名称仅用于兼容性识别。相关名称、角色和声音权益属于相应权利人。
+- [Taste Skill](https://github.com/Leonxlnx/taste-skill) 2.6 的 dashboard 和 workspace 指导用于信息层级、移动分栏和视觉审查。[Public Sans](https://github.com/uswds/public-sans) 随字体保留 [OFL](OFL.txt)。[Liquid Glass UI](https://liquidglass.onemorethink.dev/docs) 与 [Scrolltide](https://www.scrolltide.co/components) 的公开演示用于理解交互。刻度、标签、控件及 WebGL2 光学纹理独立编写，没有打包付费提示词或未核实的第三方组件源码。
+- 浏览器运行时由 npm 依赖在构建时提供。[React](https://github.com/facebook/react)、[fft.js](https://github.com/indutny/fft.js)、[fflate](https://github.com/101arrowz/fflate) 为 MIT，[idb](https://github.com/jakearchibald/idb) 和 [Lucide](https://github.com/lucide-icons/lucide) 的许可及原始署名见 [依赖声明](dependencies.md)。[ONNX Runtime Web](https://github.com/microsoft/onnxruntime/tree/v1.23.2) 采用 [MIT](ONNX-LICENSE.txt)，另见其 [第三方清单](https://github.com/microsoft/onnxruntime/blob/v1.23.2/ThirdPartyNotices.txt)。
+- 文字转语音使用 [Echogarden eSpeak NG Emscripten](https://github.com/echogarden-project/espeak-ng-emscripten) 0.3.5，本地运行的独立合成模块及语言数据来自 npm 依赖。[源代码与构建路径](https://github.com/echogarden-project/espeak-ng/tree/fork) 和 [GPL v3](GPL-3.txt)。
+- MP3 编码由 [@breezystack/lamejs](https://github.com/shijinyu/lamejs) 1.2.7 提供，单独加载，基于 [LAME](https://lame.sourceforge.io/)。参见 [声明](LAME-notice.txt) 与 [LGPL v3](LGPL-3.txt)。未直接修改编码器。
+- Vite、TypeScript、Tailwind CSS、Playwright、Prettier、tsx、fake-indexeddb 与 Python onnx 为开发及测试工具。仓库交付源码与锁文件，不包含安装目录、生产二进制包或测试图。公开托管自行构建的发行物前，应核对每项依赖及其传递依赖的分发条件，随发行物提供适用的许可、署名和相应版本源码，尤其注意 GPL 与 LGPL。此处未替项目所有者指定新源码的对外许可。
+

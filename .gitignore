@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.taste-skill/
+evidence/
+*.onnx
+*.bin
+*.wav
+*.mp3
+*.data
+*.wasm
+*.zip
+.env*
+*.log
+__pycache__/
