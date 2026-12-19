@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Vela · Source and licenses</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:1em/1.7 system-ui;max-width:54rem;margin:5vh auto;padding:1em}a{color:#34631b}</style>
+<h1>Vela · 源码与许可</h1>
+<p><a href="../">返回工作台</a> · <a href="https://github.com/sensei916/rvc-local-workbench/tree/4d4101469a7ac26b91acc26f274440eceed6ca6d">Source, build instructions and package lock</a></p>
+<ul>
+<li><a href="dependencies.md">React, Lucide, fft.js, idb, fflate and scheduler notices</a></li>
+<li><a href="OFL.txt">Public Sans · SIL OFL</a></li>
+<li>ONNX Runtime Web 1.23.2 · <a href="ONNX-LICENSE.txt">MIT</a> · <a href="https://github.com/microsoft/onnxruntime/blob/v1.23.2/ThirdPartyNotices.txt">Notices</a></li>
+<li>eSpeak NG (Echogarden Emscripten 0.3.5) · <a href="GPL-3.txt">GPL v3</a> · <a href="https://github.com/echogarden-project/espeak-ng/archive/refs/heads/fork.zip">Source archive</a> · <a href="espeak-build.md">Build instructions</a> · <a href="https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz">Original package</a></li>
+<li><a href="https://lame.sourceforge.io/">LAME</a> via @breezystack/lamejs 1.2.7 · <a href="LGPL-3.txt">LGPL v3</a> · <a href="LAME-notice.txt">Notice</a> · <a href="https://github.com/shijinyu/lamejs">Sources</a> · <a href="https://registry.npmjs.org/@breezystack/lamejs/-/lamejs-1.2.7.tgz">Package</a></li>
+</ul><p><a href="credits.md">资料来源及其他说明</a></p>
+<p>Pages packaging keeps runtime binaries byte-identical. Generate the parts from the pinned dependencies with <a href="pages-runtime.py.txt">pages-runtime.py</a> before building. The only source changes for loading the packed files are <a href="packed.ts.txt">packed.ts</a>, <a href="audio.ts.txt">audio.ts</a> and <a href="infer.ts.txt">infer.ts</a> in src/engine.</p>
