@@ -49,5 +49,16 @@ export default defineConfig({
     },
   ],
   worker: { format: 'es' },
-  build: { target: 'es2022', license: true },
+  build: {
+    target: 'es2022',
+    license: true,
+    rollupOptions: {
+      preserveEntrySignatures: 'exports-only',
+      input: { index: 'index.html', engine: 'src/adapters/index.ts' },
+      output: {
+        entryFileNames: (chunk) =>
+          chunk.name === 'engine' ? 'engine.js' : 'assets/[name]-[hash].js',
+      },
+    },
+  },
 })

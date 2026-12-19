@@ -1,3 +1,6 @@
+import { download, sha, type AssetOptions } from './assets/download'
+import { validateSignature } from './assets/signature'
+export { sha }
 import { openDB } from 'idb'
 import { zipSync, unzipSync, strFromU8, strToU8 } from 'fflate'
 import facts from '../facts.json'
@@ -66,6 +69,8 @@ export const kim = 'Kim_Vocal_2.onnx',
   ]
 const pinned: Record<string, string> = {
   [kim]: 'ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b',
+  'hubert-v1.onnx':
+    '8f320084df3fa23ee3ddf1cef48248764ed3ad16fbefb25762c9cfd3d4a685b3',
   'hubert-base-japanese.onnx':
     '57af1e85d0252e74f897a29b6d7433f4d162f193d3edced0fec6e6ed80b6f318',
 }
@@ -83,12 +88,6 @@ const db = () =>
     },
   })
 type Info = { key: string; size: number; hash: string }
-type Resource = {
-  chunks: string[]
-  sha256: string
-  chunkSha256?: string[]
-  totalSize?: number
-}
 export async function cacheInfo() {
   const d = await db()
   return {
@@ -102,16 +101,27 @@ export async function clear() {
   for (const n of tx.objectStoreNames) await tx.objectStore(n).clear()
   await tx.done
 }
-export async function sha(a: ArrayBuffer) {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', a))
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-}
-async function save(key: string, blob: Blob, expected?: string) {
+async function save(
+  key: string,
+  blob: Blob,
+  expected?: string,
+  signal?: AbortSignal,
+) {
   const data = await blob.arrayBuffer(),
     hash = await sha(data)
   if (!data.byteLength || [expected, pinned[key]].some((s) => s && hash !== s))
     throw Error('SHA-256 · ' + key)
   if (key.endsWith('.bin')) codebook(data)
+  else if (key.endsWith('.onnx')) {
+    const v = voices.find((v) => modelKey(v) === key)
+    validateSignature(
+      data,
+      key,
+      v ? (v.encoder === 'hubert-v1.onnx' ? 256 : 768) : undefined,
+      !!v,
+    )
+  }
+  signal?.throwIfAborted()
   const tx = (await db()).transaction(['files', 'details'], 'readwrite')
   await Promise.all([
     tx.objectStore('files').put(blob, key),
@@ -136,97 +146,41 @@ export type Progress = (
   stage: string,
   fraction: number,
   detail?: string,
+  bytesLoaded?: number,
+  bytesTotal?: number,
 ) => void
 export async function prepare(
   keys: string[],
-  mirror: string,
+  mirror: string | string[],
   progress: Progress,
+  opts: AssetOptions = {},
 ) {
+  opts.signal?.throwIfAborted()
   const infos = (await cacheInfo()).items
+  for (const key of keys)
+    if (opts.pins?.[key] && pinned[key] && opts.pins[key] !== pinned[key])
+      throw Error('SHA-256 · ' + key)
   const needed = [...new Set(keys)].filter(
-    (k) => !infos.some((v) => v.key === k),
+    (k) =>
+      !infos.some(
+        (v) => v.key === k && (!opts.pins?.[k] || v.hash === opts.pins[k]),
+      ),
   )
-  if (!needed.length) return
-  if (!mirror) throw Error('MISSING · ' + needed.join(', '))
-  const root = new URL(mirror.replace(/\/?$/, '/'), location.href)
-  if (
-    (root.protocol !== 'https:' && root.origin !== location.origin) ||
-    root.username ||
-    root.password ||
-    root.search ||
-    root.hash
+  if (!needed.length) {
+    progress('load', 1)
+    return
+  }
+  const trusted = Object.fromEntries(
+    Object.entries(pinned).filter(([, v]) => !!v),
   )
-    throw Error('URL')
-  async function get(path: string) {
-    if (
-      !/^models\/[a-z0-9._/-]+\.(json|bin|onnx)$/i.test(path) ||
-      path.includes('..') ||
-      path.includes('//')
-    )
-      throw Error('PATH')
-    const r = await fetch(new URL(path, root), {
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-    })
-    if (!r.ok) throw Error('HTTP ' + r.status + ' · ' + path)
-    return r
-  }
-  const manifest = await (await get('models/manifest.json')).json()
-  const resources = needed.map((key) => {
-    const v = voices.find((v) => bookKey(v) === key),
-      m =
-        manifest[key] ??
-        (key === kim ? manifest['song-separator-kim-vocal-2.onnx'] : undefined)
-    const spec: Resource =
-      m ??
-      (v
-        ? {
-            chunks: [
-              'models/characters/' +
-                v.id +
-                '/' +
-                (v.retrieval
-                  ? 'revisions/' +
-                    (v.id === 'hoshino'
-                      ? '43feadde41b72c90'
-                      : v.hash.slice(0, 16)) +
-                    '/'
-                  : '') +
-                'retrieval.bin',
-            ],
-          }
-        : null)
-    const expected = pinned[key] || spec?.sha256
-    if (!spec?.chunks?.length || !/^([a-f0-9]{64})$/.test(expected))
-      throw Error('DIGEST · ' + key)
-    return { key, spec, expected }
-  })
-  const count = resources.reduce((n, x) => n + x.spec.chunks.length, 0)
-  let done = 0
-  for (const { key, spec, expected } of resources) {
-    const pieces: Blob[] = []
-    for (const [i, path] of spec.chunks.entries()) {
-      progress(
-        'load',
-        done / count,
-        key + ' · ' + (i + 1) + ' / ' + spec.chunks.length,
-      )
-      const blob = await (await get(path)).blob()
-      if (
-        spec.chunkSha256 &&
-        (await sha(await blob.arrayBuffer())) !== spec.chunkSha256[i]
-      )
-        throw Error('SHA-256 · ' + path)
-      pieces.push(blob)
-      done++
-    }
-    const file = new Blob(pieces)
-    if (spec.totalSize && spec.totalSize !== file.size)
-      throw Error('SIZE · ' + key)
-    await save(key, file, expected)
-    progress('load', done / count, key)
-  }
+  await download(
+    needed,
+    typeof mirror === 'string' ? [mirror] : mirror,
+    trusted,
+    opts,
+    (p, k, n, t) => progress('load', p, k, n, t),
+    (k, b, h) => save(k, b, h, opts.signal),
+  )
 }
 export async function importModels(
   files: File[],
@@ -286,7 +240,9 @@ async function addVoice(
     throw Error('MODEL')
   const hash = await sha(await network.arrayBuffer()),
     retrieval = await sha(await index.arrayBuffer())
-  codebook(await index.arrayBuffer())
+  const d = codebook(await index.arrayBuffer()).d
+  if (d !== (encoder === 'hubert-v1.onnx' ? 256 : 768)) throw Error('PPRI DIM')
+  validateSignature(await network.arrayBuffer(), 'voice.onnx', d)
   const id =
     'local-' +
     hash.slice(0, 16) +
@@ -309,9 +265,21 @@ async function addVoice(
     retrieval,
     encoder,
   }
-  await save(modelKey(v), network, hash)
-  await save(bookKey(v), index, retrieval)
-  await (await db()).put('custom', v, id)
+  const tx = (await db()).transaction(
+    ['files', 'details', 'custom'],
+    'readwrite',
+  )
+  for (const [key, blob, digest] of [
+    [modelKey(v), network, hash],
+    [bookKey(v), index, retrieval],
+  ] as const) {
+    await tx.objectStore('files').put(blob, key)
+    await tx
+      .objectStore('details')
+      .put({ key, size: blob.size, hash: digest }, key)
+  }
+  await tx.objectStore('custom').put(v, id)
+  await tx.done
   return v
 }
 export async function packageVoice(v: Voice) {

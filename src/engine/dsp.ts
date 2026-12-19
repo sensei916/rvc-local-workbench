@@ -106,8 +106,13 @@ export function gate(source: PCM, audio: PCM, rate: number) {
     }
     let j = i
     while (j < db.length && db[j] <= -120) j++
-    const start = i ? (i + 18) * hop : 0,
-      end = j === db.length ? out.length : (j - 18) * hop
+    if (!i || j === db.length) {
+      out.fill(0, i * hop, Math.min(out.length, j * hop))
+      i = j
+      continue
+    }
+    const start = (i + 18) * hop,
+      end = (j - 18) * hop
     for (let k = start; k < end; k++) {
       let d = Math.min(
         start ? k - start : Infinity,
@@ -264,9 +269,11 @@ function peaks(c: PCM[]) {
 export const peak = (c: PCM[]) => peaks(c).reduce((a, b) => Math.max(a, b), 0)
 const cap = amp(-1.005)
 export function limit(c: PCM[], r: number): PCM[] {
+  if (!Number.isFinite(r) || r < 8000) throw Error('RATE')
   const p = peaks(c),
     look = Math.round(0.005 * r),
     release = 1 - Math.exp(-1 / (0.08 * r))
+  if (p.every((v) => v <= cap)) return c.map((x) => x.slice())
   let future = 0,
     state = 1
   for (let i = p.length - 1; i >= 0; i--) {
@@ -289,10 +296,8 @@ export function master(c: PCM[], r: number, ref?: PCM[]) {
       target === null || target === -70
         ? 0
         : clamp(target - lufs(out, r), -36, 36)
-    out = limit(
-      out.map((x) => x.map((v) => v * amp(delta))),
-      r,
-    )
+    const gain = amp(delta)
+    out = limit(gain === 1 ? out : out.map((x) => x.map((v) => v * gain)), r)
     if (
       target === null ||
       target === -70 ||

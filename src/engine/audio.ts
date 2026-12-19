@@ -1,8 +1,9 @@
 import { check, resample, type Track, type PCM, cosine } from './dsp'
-export function wav({ channels, rate }: Track) {
+export function wav({ channels, rate }: Track, bits: 16 | 32 = 32) {
+  const stride = bits / 8
   const count = channels.length,
     n = channels[0].length,
-    bytes = n * count * 4
+    bytes = n * count * stride
   if (bytes > 4294967240 || channels.some((x) => check(x).length !== n))
     throw Error('WAV')
   let data = new ArrayBuffer(44 + bytes),
@@ -14,17 +15,23 @@ export function wav({ channels, rate }: Track) {
   v.setUint32(4, 36 + bytes, true)
   str(8, 'WAVEfmt ')
   v.setUint32(16, 16, true)
-  v.setUint16(20, 3, true)
+  v.setUint16(20, bits === 16 ? 1 : 3, true)
   v.setUint16(22, count, true)
   v.setUint32(24, rate, true)
-  v.setUint32(28, rate * count * 4, true)
-  v.setUint16(32, count * 4, true)
-  v.setUint16(34, 32, true)
+  v.setUint32(28, rate * count * stride, true)
+  v.setUint16(32, count * stride, true)
+  v.setUint16(34, bits, true)
   str(36, 'data')
   v.setUint32(40, bytes, true)
   for (let i = 0; i < n; i++)
     for (let c = 0; c < count; c++)
-      v.setFloat32(44 + 4 * (count * i + c), channels[c][i], true)
+      if (bits === 16)
+        v.setInt16(
+          44 + 2 * (count * i + c),
+          Math.max(-32768, Math.min(32767, Math.round(channels[c][i] * 32768))),
+          true,
+        )
+      else v.setFloat32(44 + 4 * (count * i + c), channels[c][i], true)
   return new Blob([data], { type: 'audio/wav' })
 }
 export async function mp3({ rate, channels }: Track) {

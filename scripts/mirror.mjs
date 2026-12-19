@@ -24,10 +24,35 @@ const keys = [
   ...rows.flatMap(([id]) => [id + '.onnx', id + '/retrieval.bin']),
 ]
 const files = keys.filter((key) => existsSync(join(input, key)))
-if (!files.length) throw Error('No recognized model files')
+const previews = rows
+  .map(([id]) => id)
+  .filter((id) => existsSync(join(input, 'previews', id + '.wav')))
+if (!files.length && !previews.length)
+  throw Error('No recognized model files or previews')
 mkdirSync(output)
 mkdirSync(join(output, 'models'))
 const manifest = {}
+if (previews.length) {
+  mkdirSync(join(output, 'models', 'previews'))
+  manifest.previews = {}
+  for (const id of previews) {
+    const path = join(input, 'previews', id + '.wav')
+    if (!statSync(path).isFile() || statSync(path).size > 2000000)
+      throw Error(id)
+    const clip = readFileSync(path)
+    if (
+      clip.toString('ascii', 0, 4) !== 'RIFF' ||
+      clip.toString('ascii', 8, 12) !== 'WAVE'
+    )
+      throw Error('WAV · ' + id)
+    manifest.previews[id] = {
+      sha256: createHash('sha256').update(clip).digest('hex'),
+    }
+    writeFileSync(join(output, 'models', 'previews', id + '.wav'), clip, {
+      flag: 'wx',
+    })
+  }
+}
 for (const key of files) {
   const file = resolve(input, key)
   if (!statSync(file).isFile() || !statSync(file).size) throw Error(key)

@@ -12,7 +12,7 @@ test('static chunks, exact hash, reuse, corrupt chunk rejection, clear', async (
   const a = Uint8Array.of(1, 2, 3),
     b = Uint8Array.of(4, 5, 6),
     all = Uint8Array.of(...a, ...b)
-  const key = 'hubert.onnx',
+  const key = 'test.data',
     spec = {
       chunks: ['models/part1.bin', 'models/part2.bin'],
       chunkSha256: [await sha(a.buffer), await sha(b.buffer)],

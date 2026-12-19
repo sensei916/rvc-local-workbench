@@ -1,8 +1,10 @@
+import { parameters, inspect, advice, type Scene } from './analysis/doctor'
 import * as ort from 'onnxruntime-web'
-import { join, overlap, context, windowFrames } from './windows'
+import { join, overlap, context, windows } from './windows'
 import {
   check,
   finish,
+  repair,
   limit,
   master,
   mono,
@@ -15,7 +17,7 @@ import {
   mel,
   decodePitch,
   codebook,
-  neighbors,
+  safeNeighbor,
   adapt,
   suggest,
   type Controls,
@@ -209,6 +211,7 @@ async function voice(
   o: Controls,
   gpu: boolean,
   report: Progress,
+  cache?: Map<number, PCM>,
 ) {
   const book = codebook(await local(bookKey(v))),
     d = book.d
@@ -217,25 +220,36 @@ async function voice(
   for (let i = 0; i < hz.length; i++)
     phase[i + 1] = (phase[i] + ctrl.f0[i] / 100) % 1
   const upp = v.rate / 100
-  return session(v.encoder, gpu, report, (hubert) =>
+
+  if (d !== (v.encoder === 'hubert-v1.onnx' ? 256 : 768))
+    throw Error('PPRI DIM')
+  const extract = (net: Net, start: number, n: number) => {
+    report('features', 0, v.encoder)
+    return content(net, part(x, start * 160, n * 160 + 320), d)
+  }
+  if (cache && !cache.size) {
+    await session(v.encoder, gpu, report, async (net) => {
+      for (const { pos, start, n } of windows(hz.length))
+        cache.set(pos, await extract(net, start, n))
+    })
+  }
+  const synth = (hubert?: Net) =>
     session(modelKey(v), gpu, report, async (rvc) => {
+      if (
+        !v.id.startsWith('local-') &&
+        !rvc.inputNames.includes('source_excitation')
+      )
+        throw Error('explicit-source-v1')
       const y = new Float32Array(source.length)
-      for (let pos = 0; pos < hz.length; pos += windowFrames - overlap) {
-        const count = Math.min(windowFrames, hz.length - pos),
-          start = pos - context,
-          n = count + context * 2
-        const features = await content(
-          hubert,
-          part(x, start * 160, n * 160 + 320),
-          d,
-        )
+      for (const { pos, count, start, n } of windows(hz.length)) {
+        const features = cache?.get(pos) ?? (await extract(hubert!, start, n))
         if (features.length / d < Math.floor(n / 2) - 1)
           throw Error('HuBERT LENGTH')
         const phone = new Float32Array(n * d)
         for (let i = 0; i < n; i += 2) {
           const offset = Math.min(features.length - d, (i / 2) * d),
             query = features.subarray(offset, offset + d)
-          const nearest = neighbors(query, book)
+          const nearest = safeNeighbor(query, book)
           for (let j = i; j < Math.min(i + 2, n); j++) {
             const id = Math.max(0, Math.min(hz.length - 1, start + j))
             const mix =
@@ -262,8 +276,8 @@ async function voice(
       }
       if (!y.some((v) => v)) throw Error('SILENT')
       return finish(source, y, v.rate, o.rmsMixRate)
-    }),
-  )
+    })
+  return cache ? synth() : session(v.encoder, gpu, report, synth)
 }
 export type Job = {
   root: string
@@ -271,7 +285,14 @@ export type Job = {
   mode: number
   voices: Voice[]
   controls: Controls
-  mirror: string
+  mirror: string | string[]
+  pins?: Record<string, string>
+  scene?: Scene
+  overrides?: Partial<Controls>
+  automatic?: boolean
+  doctor?: boolean
+  schedule?: 'stream' | 'buffer'
+  audition?: boolean
   gpu: boolean
   auto: boolean
 }
@@ -291,6 +312,7 @@ export async function infer(j: Job, report: Progress) {
     ],
     mirror,
     report,
+    { pins: j.pins },
   )
   const duration = input.channels[0].length / input.rate
   let vocal = mono(input),
@@ -310,31 +332,72 @@ export async function infer(j: Job, report: Progress) {
     back = stems.back
   }
   const x = resample(
-    limit([vocal], native)[0],
+    limit([repair(vocal)], native)[0],
     native,
     16000,
     Math.round(duration * 16000),
   )
   report('pitch', 0)
   const hz = await session(rm, gpu, report, (s) => pitch(s, x, report))
+  if (j.doctor) {
+    const info = inspect(input),
+      rec = parameters(
+        hz,
+        voices[0],
+        !!mode || info.isSong,
+        j.scene,
+        j.overrides,
+      )
+    return {
+      ...info,
+      medianF0Hz: rec.source,
+      recommendation: rec,
+      tips: advice(info, rec.controls.pitch, rec.reliable),
+    }
+  }
   if (j.auto) return suggest(hz, voices[0].center, voices[0].index, !!mode)
-  const rate = Math.max(...voices.map((v) => v.rate)),
-    length = Math.round(rate * duration)
+  const rate = Math.max(...voices.map((v) => v.rate))
   const tracks = new Map<string, PCM>()
+  const settings = new Map<string, Controls>()
+  const batches = new Map<string, Map<number, PCM>>()
+  // A bounded audition has at most four windows. Never retain a full song in this cache.
+  const buffered = duration <= 12.001 && (j.audition || j.schedule === 'buffer')
   for (const v of voices) {
     report('rvc', 0, v.en)
     const src = resample(vocal, native, v.rate, Math.round(duration * v.rate))
-    const y = await voice(x, src, hz, v, controls, gpu, report)
+    if (buffered && !batches.has(v.encoder)) batches.set(v.encoder, new Map())
+    const opts = j.automatic
+      ? parameters(hz, v, !!mode, j.scene, j.overrides).controls
+      : controls
+    settings.set(v.id, opts)
+    const y = await voice(
+      x,
+      src,
+      hz,
+      v,
+      opts,
+      gpu,
+      report,
+      batches.get(v.encoder),
+    )
     report('master', 0, v.en)
+    const mastered = master([y], v.rate, [src])[0]
     tracks.set(
       v.id,
-      resample(master([y], v.rate, [src])[0], v.rate, rate, length),
+      j.audition || v.rate === rate
+        ? mastered
+        : resample(mastered, v.rate, rate, Math.round(rate * duration)),
     )
   }
-  return {
-    tracks,
-    rate,
-    back: back.map((x) => resample(x, native, rate, length)),
-    reference: input.channels.map((x) => resample(x, input.rate, rate, length)),
-  }
+  const stemsAt = (r: number) => ({
+    rate: r,
+    back: back.map((x) => resample(x, native, r, Math.round(r * duration))),
+    reference: input.channels.map((x) =>
+      resample(x, input.rate, r, Math.round(r * duration)),
+    ),
+  })
+  const stems = new Map<number, ReturnType<typeof stemsAt>>()
+  for (const r of new Set(j.audition ? voices.map((v) => v.rate) : [rate]))
+    stems.set(r, stemsAt(r))
+  return { tracks, settings, ...stems.get(rate)!, stems }
 }

@@ -1,13 +1,22 @@
 import { master } from './dsp'
 import { prepare, bases } from './store'
 import { mp3, speak, wav } from './audio'
-const progress = (stage: string, fraction: number, detail = '') =>
-  self.postMessage({ stage, fraction, detail })
+const progress = (
+  stage: string,
+  fraction: number,
+  detail = '',
+  loaded?: number,
+  total?: number,
+) => self.postMessage({ stage, fraction, detail, loaded, total })
 self.onmessage = async ({ data: j }) => {
   try {
     let result
-    if (j.kind === 'warm')
-      result = await prepare(j.keys ?? bases, j.mirror, progress)
+    if (j.kind === 'inspect')
+      result = (await import('./analysis/doctor')).inspect(j.input)
+    else if (j.kind === 'warm')
+      result = await prepare(j.keys ?? bases, j.mirror, progress, {
+        pins: j.pins,
+      })
     else if (j.kind === 'tts')
       result = await speak(
         j.root,
@@ -17,7 +26,7 @@ self.onmessage = async ({ data: j }) => {
         j.style,
         j.speed,
       )
-    else if (j.kind === 'wav') result = wav(j.track)
+    else if (j.kind === 'wav') result = wav(j.track, j.bits)
     else if (j.kind === 'mp3') result = await mp3(j.track)
     else if (j.kind === 'mix') {
       const { vocal, back, reference, gains, rate } = j
@@ -37,7 +46,17 @@ self.onmessage = async ({ data: j }) => {
         ),
       }
     } else result = await (await import('./infer')).infer(j, progress)
-    self.postMessage({ result })
+    // No returned buffer is used by the worker after completion.
+    const transfer = new Set<ArrayBuffer>()
+    function collect(v: unknown) {
+      if (v instanceof Float32Array && v.buffer instanceof ArrayBuffer)
+        transfer.add(v.buffer)
+      else if (v instanceof Map) for (const value of v.values()) collect(value)
+      else if (v && typeof v === 'object' && !(v instanceof Blob))
+        Object.values(v).forEach(collect)
+    }
+    collect(result)
+    self.postMessage({ result }, { transfer: [...transfer] })
   } catch (e) {
     self.postMessage({ error: String(e) })
   }

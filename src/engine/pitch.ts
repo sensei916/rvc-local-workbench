@@ -226,3 +226,21 @@ export function neighbors(query: PCM, book: ReturnType<typeof codebook>) {
     ),
   )
 }
+
+// Bound retrieval displacement relative to the original feature norm, even at indexRate=1.
+export function safeNeighbor(query: PCM, book: ReturnType<typeof codebook>) {
+  const target = neighbors(query, book)
+  let energy = 0,
+    delta = 0
+  for (let i = 0; i < query.length; i++) {
+    energy += query[i] * query[i]
+    delta += (target[i] - query[i]) ** 2
+  }
+  const scale = Math.min(
+    1,
+    Math.sqrt((energy * 1.44 + query.length * 1e-12) / (delta + 1e-30)),
+  )
+  return scale === 1
+    ? target
+    : check(query.map((v, i) => v + scale * (target[i] - v)))
+}
