@@ -1,1 +1,1 @@
-import{a as n,c as s,e as i,i as c,l,r,s as g}from"./assets/index-Dz-ZdzPO.js";export{n as adapter,s as createLocalRvcEngine,i as engine,c as installLocalEngine,l as localRvcEngine,r as registerEngineAdapter,g as selectEngine};
+import{a as n,c as s,e as i,i as c,l,r,s as g}from"./assets/index-DPM37c2H.js";export{n as adapter,s as createLocalRvcEngine,i as engine,c as installLocalEngine,l as localRvcEngine,r as registerEngineAdapter,g as selectEngine};

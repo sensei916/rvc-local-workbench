@@ -1,0 +1,346 @@
+diff --git a/docs/beginner-downloads.md b/docs/beginner-downloads.md
+index b07590c..681f3d0 100644
+--- a/docs/beginner-downloads.md
++++ b/docs/beginner-downloads.md
+@@ -1,6 +1,6 @@
+ # 首次变声如何准备本地模型
+ 
+-首次打开仍默认本地 RVC；已有引擎选择及 `?rvc` / `?demo` 不变。导入音频、选声线、点击变声后，先检查当前操作需要的缓存和资源。对缺少的模型只看静态清单和 HEAD 响应，不取权重；在确认页显示已知大小、说明音频只在本机处理。确认后校验并写入缓存，自动继续原先选定的操作，而不是启动一个独立任务。快速试听、对比、合唱和调音按各自使用的实际资源准备；音频、预设、采样率、算法和输出格式均不改变。取消或错误不会丢掉输入，已完成且通过校验的文件可复用。
++首次打开仍默认本地 RVC；已有引擎选择及 `?rvc` / `?demo` 不变。导入音频、选声线、点击变声后，先检查当前操作需要的缓存和资源。对缺少的模型只看静态清单和 HEAD 响应，不取权重；在确认页显示已知大小、说明音频只在本机处理。如果没有收到可信的模型文件 HEAD 响应（例如超时、HTML 回退或大小不符），暂不弹出下载确认；保留音频，可点“重试检查”。各来源均确认缺失则提示缺失。确认后校验并写入缓存，自动继续原先选定的操作，而不是启动一个独立任务。快速试听、对比、合唱和调音按各自使用的实际资源准备；音频、预设、采样率、算法和输出格式均不改变。取消或错误不会丢掉输入，已完成且通过校验的文件可复用。
+ 
+ 默认从发布者文档指定的[公开静态地址](https://postprep-ae6.pages.dev/)按直连优先下载；已知的发布者 Pages 和 GitHub Raw 地址可作为同一文件的后备。只读静态 catalog、manifest 和模型文件，不请求保护型服务，不发送音频或凭据。自定义镜像仍要求 HTTPS 或同源，并以同源清单校验；“仅用本地文件”不发模型网络请求。浏览器原生格式支持、存储空间和内存仍影响运行。
+ 
+diff --git a/src/engine/assets/download.ts b/src/engine/assets/download.ts
+index 42d8aca..4a95334 100644
+--- a/src/engine/assets/download.ts
++++ b/src/engine/assets/download.ts
+@@ -327,29 +327,54 @@ async function downloadPlan(
+   )
+   return { plans, roots }
+ }
+-async function probePart(base: URL, path: string, opts: Options) {
+-  safe(path)
+-  const signal = AbortSignal.timeout(opts.timeoutMs ?? 4000)
++async function probePart(
++  base: URL,
++  path: string,
++  spec: Resource,
++  opts: Options,
++) {
++  safe(path);
++  const signal = AbortSignal.timeout(opts.timeoutMs ?? 4000);
+   try {
+     const r = await fetch(new URL(path, base), {
+-      method: 'HEAD',
++      method: "HEAD",
+       signal: opts.signal ? AbortSignal.any([opts.signal, signal]) : signal,
+-      credentials: 'omit',
+-      referrerPolicy: 'no-referrer',
+-      redirect: 'error',
+-    })
+-    if (r.status === 404 || r.status === 410) return { available: false }
+-    // Some working static hosts disable HEAD. Don't claim they are unavailable.
+-    if (!r.ok || r.headers.get('content-type')?.includes('text/html'))
+-      return { available: null }
+-    const bytes = Number(r.headers.get('content-length'))
+-    return {
+-      available: true,
+-      bytes: Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined,
+-    }
++      credentials: "omit",
++      referrerPolicy: "no-referrer",
++      redirect: "error",
++    });
++    if (r.status === 404 || r.status === 410) return { available: false };
++    // A SPA fallback or blocked HEAD is not a model hit. Do not use GET
++    // or Range here; only the user can authorize transfer of a model body.
++    const type = r.headers
++      .get("content-type")
++      ?.split(";")[0]
++      ?.trim()
++      .toLowerCase();
++    const binary =
++      !!type &&
++      /^(application\/(?:octet-stream|(?:x-)?onnx|(?:x-)?binary)|binary\/octet-stream)$/.test(
++        type,
++      );
++    const length = r.headers.get("content-length");
++    const bytes = length === null ? undefined : Number(length);
++    const badSize =
++      bytes !== undefined &&
++      (!Number.isSafeInteger(bytes) ||
++        bytes <= 0 ||
++        (!!spec.totalSize &&
++          (bytes > spec.totalSize ||
++            (spec.chunks.length === 1 && bytes !== spec.totalSize))));
++    const exactSingleSize =
++      bytes !== undefined &&
++      spec.chunks.length === 1 &&
++      bytes === spec.totalSize;
++    if (r.status !== 200 || badSize || (type ? !binary : !exactSingleSize))
++      return { available: null };
++    return { available: true, bytes };
+   } catch {
+-    opts.signal?.throwIfAborted()
+-    return { available: null }
++    opts.signal?.throwIfAborted();
++    return { available: null };
+   }
+ }
+ export async function inspectDownload(
+@@ -358,15 +383,15 @@ export async function inspectDownload(
+   pins: Record<string, string>,
+   opts: Options,
+ ): Promise<DownloadDetails> {
+-  const { plans, roots } = await downloadPlan(keys, urls, pins, opts)
+-  const sizes = await Promise.all(
++  const { plans, roots } = await downloadPlan(keys, urls, pins, opts);
++  const checks = await Promise.all(
+     plans.map(async ({ spec, paired, key }) => {
+       const endpoints = paired
+         ? roots.filter((r) => r.href === official || r.href === rawMirror)
+-        : roots
++        : roots;
+       // No model bytes before consent. Probe one representative part per required
+       // resource; verify all parts against the resolved plan after consent.
+-      const first = await probePart(endpoints[0], spec.chunks[0], opts)
++      const first = await probePart(endpoints[0], spec.chunks[0], spec, opts);
+       const observed =
+         first.available === true && !paired
+           ? [first]
+@@ -375,27 +400,39 @@ export async function inspectDownload(
+               ...(await Promise.all(
+                 endpoints
+                   .slice(1)
+-                  .map((b) => probePart(b, spec.chunks[0], opts)),
++                  .map((b) => probePart(b, spec.chunks[0], spec, opts)),
+               )),
+-            ]
+-      if (
+-        observed.filter((x) => x.available !== false).length < (paired ? 2 : 1)
+-      )
+-        throw Error('MODEL SOURCE NOT PUBLISHED · ' + key)
++            ];
++      const required = paired ? 2 : 1;
++      const confirmed = observed.filter((x) => x.available === true);
++      if (confirmed.length < required) {
++        const possible = observed.filter((x) => x.available !== false).length;
++        return {
++          key,
++          state: possible < required ? "missing" : "unknown",
++          size: 0,
++        };
++      }
+       const size =
+         spec.totalSize ??
+         (spec.chunks.length === 1
+-          ? observed.find((x) => x.bytes)?.bytes
+-          : undefined)
+-      return size ? size * (paired ? 2 : 1) : 0
++          ? confirmed.find((x) => x.bytes)?.bytes
++          : undefined);
++      return { key, state: "ready", size: size ? size * required : 0 };
+     }),
+-  )
++  );
++  const missing = checks.find((x) => x.state === "missing");
++  if (missing) throw Error("MODEL SOURCE NOT PUBLISHED · " + missing.key);
++  const unknown = checks.find((x) => x.state === "unknown");
++  if (unknown)
++    throw Error("MODEL SOURCE AVAILABILITY UNKNOWN · " + unknown.key);
++  const sizes = checks.map((x) => x.size);
+   return {
+     keys,
+     bytes: sizes.reduce((sum, n) => sum + n, 0),
+     completeSize: sizes.every((n) => n !== 0),
+     paired: plans.some((x) => x.paired),
+-  }
++  };
+ }
+ export async function download(
+   keys: string[],
+diff --git a/src/i18n/index.ts b/src/i18n/index.ts
+index 1b02ec9..7724a47 100644
+--- a/src/i18n/index.ts
++++ b/src/i18n/index.ts
+@@ -37,6 +37,11 @@ export function message(error: unknown, t: (a: string, b: string) => string) {
+       '现有发布地址缺少这个声线或所需模型文件。你的音频还在；等发布者提供资源后可重试，或导入有权使用的兼容模型。',
+       'A required model file is missing from the publisher’s configured addresses. Your audio is still loaded. Retry when the files are published, or import compatible models you may use.',
+     )
++  if (/MODEL SOURCE AVAILABILITY UNKNOWN/.test(m))
++    return t(
++      '暂时无法确认所需模型文件可下载。没有下载模型，你的音频还在。可重试检查。',
++      'Model availability could not be confirmed. No model was downloaded. Your audio is still loaded; retry the check.',
++    )
+   if (/LOCAL MODELS MISSING/.test(m))
+     return t(
+       '仅本地模式缺少所需模型，未向镜像发出请求。请导入有权使用的兼容模型，或在设置中允许下载。',
+diff --git a/src/main.tsx b/src/main.tsx
+index d2157f1..48aaf14 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -145,6 +145,7 @@ function Studio({ toggle }: { toggle: () => void }) {
+     [mirror, source] = useState(''),
+     [modelConsent, showConsent] = useState<DownloadConsent | null>(null),
+     [modelIssue, reportModelIssue] = useState(''),
++    [modelRetry, offerModelRetry] = useState<'convert' | 'full' | 'auto'>(),
+     [checkingModels, setCheckingModels] = useState(false),
+     [voices, library] = useState<Voice[]>([]),
+     [id, pick] = useState(saved('voice', 'arona')),
+@@ -273,12 +274,13 @@ function Studio({ toggle }: { toggle: () => void }) {
+     gain({})
+     mark(false)
+   }
+-  const run: Run = async (fn) => {
++  const run = async (fn: Parameters<Run>[0], retry?: 'convert' | 'full' | 'auto') => {
+     if (job.current) return
+     const ac = new AbortController()
+     job.current = ac
+     working(true)
+     say('')
++    offerModelRetry(undefined)
+     report(undefined)
+     try {
+       await fn({
+@@ -290,9 +292,10 @@ function Studio({ toggle }: { toggle: () => void }) {
+       ac.signal.throwIfAborted()
+     } catch (e) {
+       const failure = String(e)
+-      if (/MODEL SOURCE NOT PUBLISHED|LOCAL MODELS MISSING|SOURCE (METADATA )?UNAVAILABLE|MODEL DOWNLOAD NOT APPROVED|MODEL FETCH FAILED/.test(failure))
++      if (/MODEL SOURCE (NOT PUBLISHED|AVAILABILITY UNKNOWN)|LOCAL MODELS MISSING|SOURCE (METADATA )?UNAVAILABLE|MODEL DOWNLOAD NOT APPROVED|MODEL FETCH FAILED/.test(failure)) {
+         reportModelIssue(message(e, t))
+-      else if (!/Abort/.test(failure)) notify(message(e, t))
++        if (/MODEL SOURCE |SOURCE (METADATA )?UNAVAILABLE/.test(failure)) offerModelRetry(retry)
++      } else if (!/Abort/.test(failure)) notify(message(e, t))
+       throw e
+     } finally {
+       job.current = null
+@@ -325,6 +328,7 @@ function Studio({ toggle }: { toggle: () => void }) {
+   }
+   const act: Run = (fn) => run(fn).catch(() => {})
+   const choose = (x: Voice) => {
++    reportModelIssue('')
+     if (compare) {
+       if (!ids.includes(x.id) && ids.length === 3)
+         return notify(t('最多对比三个声线', 'Choose up to three voices'))
+@@ -446,7 +450,7 @@ function Studio({ toggle }: { toggle: () => void }) {
+   }
+   const auto = () =>
+     input &&
+-    act(async (task) => {
++    run(async (task) => {
+       const e = engine()
+       reportModelIssue('')
+       const allowedModelDownloads = demo ? undefined :
+@@ -467,7 +471,7 @@ function Studio({ toggle }: { toggle: () => void }) {
+               'Too little pitch data. Kept original key.',
+             ),
+       )
+-    })
++    }, 'auto').catch(() => {})
+   const chooseTrack = (key: string, i = index) => {
+     const b =
+       key === 'source' ? ref : key === 'back' ? backing : results[i]?.audio
+@@ -547,7 +551,7 @@ function Studio({ toggle }: { toggle: () => void }) {
+           ),
+         )
+       void refresh()
+-    })
++    }, full ? 'full' : 'convert')
+   }
+   const close = () => {
+     if (panel === 'model-download' && decideDownload.current) decideDownload.current(false)
+@@ -1233,6 +1237,10 @@ function Studio({ toggle }: { toggle: () => void }) {
+             {!!modelIssue && !demo && (
+               <section className="modelIssue motion-enter" role="status">
+                 <div><strong>{t('没有开始下载', 'Download not available')}</strong><span>{modelIssue}</span></div>
++                {modelRetry && <button className="link" disabled={locked || !input}
++                  onClick={() => modelRetry === 'auto' ? void auto() : void go(modelRetry === 'full').catch(() => {})}>
++                  {t('重试检查', 'Retry check')}
++                </button>}
+                 <button className="link" onClick={() => open('models')}>{t('导入已授权模型', 'Import authorized models')}</button>
+               </section>
+             )}
+diff --git a/tests/download.test.ts b/tests/download.test.ts
+index 79e4e78..1fc61db 100644
+--- a/tests/download.test.ts
++++ b/tests/download.test.ts
+@@ -104,3 +104,78 @@ test('a 429 Retry-After stops the pool without mirror hopping, including on retr
+     Reflect.deleteProperty(globalThis, 'location')
+   }
+ })
++
++test("consent requires positive HEAD, with missing and transient/SPAs distinguished", async () => {
++  const previous = globalThis.fetch;
++  Object.defineProperty(globalThis, "location", {
++    value: new URL("https://studio.example/"),
++    configurable: true,
++  });
++  const roots = ["https://primary.example/", "https://backup.example/"];
++  const key = "verify-head.onnx",
++    file = "models/test-file.bin";
++  const data = Uint8Array.of(2, 8, 6);
++  const expected = await sha(data.buffer);
++  let replies: Array<Response | Error> = [];
++  let seen: string[] = [];
++  globalThis.fetch = async (input, init) => {
++    const u = new URL(String(input));
++    if (u.pathname === "/models/manifest.json")
++      return Response.json({
++        [key]: { chunks: [file], sha256: expected, totalSize: 3 },
++      });
++    assert.equal(
++      init?.method,
++      "HEAD",
++      "pre-consent model body must never be requested",
++    );
++    assert.equal(u.pathname, "/" + file);
++    seen.push(u.origin);
++    const reply = replies[u.origin === new URL(roots[0]).origin ? 0 : 1];
++    if (reply instanceof Error) throw reply;
++    return reply!;
++  };
++  const has = (type: string | null, length: number | null) => {
++    const headers = new Headers();
++    if (type !== null) headers.set("Content-Type", type);
++    if (length !== null) headers.set("Content-Length", String(length));
++    return new Response(null, { status: 200, headers });
++  };
++  const before = () => inspectDownload([key], roots, {}, {});
++  try {
++    replies = [new Response(null, { status: 404 }), new TypeError("timed out")];
++    await assert.rejects(before(), /MODEL SOURCE AVAILABILITY UNKNOWN/);
++    assert.equal(seen.length, 2);
++    replies = [
++      new Response(null, { status: 404 }),
++      new Response(null, { status: 410 }),
++    ];
++    await assert.rejects(before(), /MODEL SOURCE NOT PUBLISHED/);
++    replies = [has("text/html", 3), has("application/json", 3)];
++    await assert.rejects(before(), /MODEL SOURCE AVAILABILITY UNKNOWN/);
++    replies = [
++      has("application/octet-stream", 2),
++      has("application/octet-stream", 0),
++    ];
++    await assert.rejects(before(), /MODEL SOURCE AVAILABILITY UNKNOWN/);
++    replies = [has(null, null), new Response(null, { status: 405 })];
++    await assert.rejects(before(), /MODEL SOURCE AVAILABILITY UNKNOWN/);
++    replies = [
++      new TypeError("transient network failure"),
++      has("binary/octet-stream", 3),
++    ];
++    assert.deepEqual(await before(), {
++      keys: [key],
++      bytes: 3,
++      completeSize: true,
++      paired: false,
++    });
++    seen = [];
++    replies = [has("application/octet-stream", 3)];
++    assert.equal((await before()).bytes, 3);
++    assert.deepEqual(seen, ["https://primary.example"]);
++  } finally {
++    globalThis.fetch = previous;
++    Reflect.deleteProperty(globalThis, "location");
++  }
++});
