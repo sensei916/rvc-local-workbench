@@ -1,0 +1,1104 @@
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -102,6 +102,15 @@
+     localStorage.setItem('vela.v2.' + k, v)
+   } catch {}
+ }
++// Verified browser runs bind to the existing catalog identity and revision.
++const verifiedVoiceRevisions: Readonly<Record<string, string>> = {
++  arona: 'bf9a5293f3178734e40c5f9a5d9c1933434f7f9aff353c63bb277288fdc56e0e',
++  hoshino: 'c72753b89ad18035827f8fc236c82722d6a4578bb8ec80ac353dfaa941c8635c',
++  mika: 'ed88a9717474c866b5f30edae491f33a913ad3443640d079cf55ceb8b41063e4',
++  ako: 'a0fc370bb8b8dff4a719109d533c3175dcac5b421067c7b5bb527f449a180295',
++}
++const isVerifiedVoice = (voice: Voice | undefined) => !!voice &&
++  Object.hasOwn(verifiedVoiceRevisions, voice.id) && verifiedVoiceRevisions[voice.id] === voice.hash
+ const query = new URLSearchParams(location.search)
+ const firstDemo =
+   query.has('demo') || (!query.has('rvc') && saved('mode', 'rvc') === 'demo')
+@@ -705,6 +714,10 @@
+         .map((k) => voices.find((x) => x.id === k))
+         .filter((x): x is Voice => !!x)
+     : [v]
++  const runtimeVoices = mode === 'chorus' && cues.length
++    ? cues.map(({ id }) => voices.find((voice) => voice.id === id))
++    : active
++  const isRuntimeVerified = !!runtimeVoices.length && runtimeVoices.every(isVerifiedVoice)
+   const status = health?.clipped
+     ? t('存在削波，建议调低录音增益', 'Clipping detected. Lower the mic gain.')
+     : health && health.lufs < -32
+@@ -1202,16 +1215,18 @@
+               {input && !demo && !out && (
+                 <small className="subtleHelp">
+                   {t(
+-                    '仅处理已获授权的音频与模型 · 首次下载可能超过 1 GB',
+-                    'Authorized use only · First download may exceed 1 GB',
++                    '仅处理已获授权的音频与模型 · 首次按所选声线准备本地资源',
++                    'Authorized use only · First run prepares local files for the selected voice',
+                   )}
+                 </small>
+               )}
+-              {!demo && (active.some(voice => voice.id !== 'arona') ||
+-                (mode === 'chorus' && cues.some(cue => cue.id !== 'arona'))) && (
+-                <small className="subtleHelp">
+-                  {t('当前预览只实测了阿罗娜的完整流程；其他声线的运行兼容性待验证。',
+-                    'Arona is the only voice with an end-to-end run in this preview. Other voices have not been verified at runtime.')}
++              {!demo && !!runtimeVoices.length && (
++                <small className="subtleHelp" data-voice-validation={isRuntimeVerified ? 'verified' : 'pending'}>
++                  {isRuntimeVerified
++                    ? t('所选声线已通过浏览器变声、试听及原采样率 WAV 导出实测。',
++                      'Selected voices passed browser conversion, playback and native-rate WAV export.')
++                    : t('所选声线中有版本尚未完成浏览器实测；文件可下载不等于推理已验证。',
++                      'At least one selected revision is not browser-tested. File availability does not establish inference compatibility.')}
+                 </small>
+               )}
+             </section>
+--- a/src/i18n/index.ts
++++ b/src/i18n/index.ts
+@@ -66,6 +66,11 @@
+       '本地存储空间不足，请清理缓存。',
+       'Storage is full. Clear unused data.',
+     )
++  if (/PUBLISHER RVC INFERENCE/.test(m))
++    return t(
++      '这款声线未能在当前浏览器完成全质量推理。你的输入还在；没有换模型，也没有降低采样率。可重试或导入有权使用的兼容版本。',
++      'This voice could not finish full-quality inference in this browser. Your input is still loaded; no voice or sample rate was substituted. Retry or import an authorized compatible export.',
++    )
+   if (/PPRI|ONNX|LENGTH|SIGNATURE|MODEL|ZIP/.test(m))
+     return t(
+       '请检查模型、编码器和配套检索文件是否匹配。',
+--- a/src/engine/infer.ts
++++ b/src/engine/infer.ts
+@@ -1,4 +1,5 @@
+-import { aronaContextModel } from './assets/arona-attention'
++import { contextModel } from './assets/relative-attention'
++import { publisherVoiceModels } from './assets/publisher-voice-models'
+ import { unpack } from './packed'
+ import { parameters, inspect, advice, type Scene } from './analysis/doctor'
+ import * as ort from 'onnxruntime-web'
+@@ -73,7 +74,7 @@
+   work: (s: Net) => Promise<T>,
+ ) {
+   const original = await local(key)
+-  const bytes = key === 'arona.onnx' ? await aronaContextModel(original) : new Uint8Array(original)
++  const bytes = await contextModel(key, original)
+   for (const provider of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
+     let s: Net | undefined
+     try {
+@@ -90,8 +91,12 @@
+       )
+       return await work(s)
+     } catch (e) {
+-      if (provider === 'wasm')
+-        throw new Error(key + ' · ' + String(e).slice(0, 185))
++      if (provider === 'wasm') {
++        const detail = String(e).slice(0, 185)
++        if (Object.hasOwn(publisherVoiceModels, key))
++          throw Error('PUBLISHER RVC INFERENCE · ' + key + ' · ' + detail)
++        throw Error(key + ' · ' + detail)
++      }
+     } finally {
+       await s?.release()
+     }
+--- a/src/engine/assets/arona-attention.ts
++++ /dev/null
+@@ -1,241 +0,0 @@
+-// Restore dynamic relative-attention padding/reshaping in the exact Arona export.
+-// Its tracing froze shape values for n=100. Read canonical formulas in VITS:
+-// https://github.com/jaywalnut310/vits/blob/main/attentions.py#L195-L222
+-// This is an in-memory graph adapter. The cached bytes, all 457 learned
+-// initializers, inputs, context/windowing, audio rate and output are untouched.
+-const revision =
+-  'bf9a5293f3178734e40c5f9a5d9c1933434f7f9aff353c63bb277288fdc56e0e'
+-const fail = () => {
+-  throw Error('ARONA EXPORT GRAPH')
+-}
+-const encoder = new TextEncoder()
+-const decoder = new TextDecoder()
+-type Bytes = Uint8Array<ArrayBuffer>
+-type Field = {
+-  id: number
+-  wire: number
+-  from: number
+-  end: number
+-  value: Bytes
+-}
+-
+-function* fields(b: Bytes): Generator<Field> {
+-  let i = 0
+-  const read = () => {
+-    let n = 0,
+-      m = 1
+-    while (i < b.length && m <= 2 ** 49) {
+-      const c = b[i++]
+-      n += (c & 127) * m
+-      if (c < 128 && Number.isSafeInteger(n)) return n
+-      m *= 128
+-    }
+-    return fail()
+-  }
+-  while (i < b.length) {
+-    const from = i,
+-      tag = read(),
+-      wire = tag % 8,
+-      id = Math.floor(tag / 8)
+-    if (!id) fail()
+-    if (wire === 0) {
+-      let more = true
+-      for (let n = 0; n < 10 && more; n++) {
+-        if (i >= b.length) fail()
+-        more = !!(b[i++] & 128)
+-      }
+-      if (more) fail()
+-      yield { id, wire, from, end: i, value: b.subarray(i, i) }
+-      continue
+-    }
+-    const size = wire === 2 ? read() : wire === 1 ? 8 : wire === 5 ? 4 : fail()
+-    if (size > b.length - i) fail()
+-    const value = b.subarray(i, i + size)
+-    i += size
+-    yield { id, wire, from, end: i, value }
+-  }
+-}
+-function varint(n: number) {
+-  const out: number[] = []
+-  while (n >= 128) {
+-    out.push((n % 128) | 128)
+-    n = Math.floor(n / 128)
+-  }
+-  out.push(n)
+-  return Uint8Array.from(out)
+-}
+-function cat(parts: Bytes[]) {
+-  const out = new Uint8Array(parts.reduce((n, b) => n + b.length, 0))
+-  let i = 0
+-  for (const part of parts) {
+-    out.set(part, i)
+-    i += part.length
+-  }
+-  return out
+-}
+-const str = (s: string) => encoder.encode(s)
+-const sized = (id: number, b: Bytes) => [
+-  varint(id * 8 + 2),
+-  varint(b.length),
+-  b,
+-]
+-const scalar = (id: number, n: number) => [varint(id * 8), varint(n)]
+-const sfield = (id: number, s: string) => sized(id, str(s))
+-const prefix = 'vela_arona_relpos_v1_'
+-const name = (s: string) => prefix + s
+-function node(
+-  op: string,
+-  input: string[],
+-  id: string,
+-  attributes: Bytes[] = [],
+-) {
+-  return cat([
+-    ...input.flatMap((x) => sfield(1, x)),
+-    ...sfield(2, name(id)),
+-    ...sfield(3, name(id)),
+-    ...sfield(4, op),
+-    ...attributes.flatMap((a) => sized(5, a)),
+-  ])
+-}
+-function vector(id: string, arr: number[]) {
+-  const data = new Uint8Array(arr.length * 8),
+-    view = new DataView(data.buffer)
+-  arr.forEach((v, i) => view.setBigInt64(i * 8, BigInt(v), true))
+-  const tensor = cat([
+-    ...scalar(1, arr.length),
+-    ...scalar(2, 7),
+-    ...sized(9, data),
+-  ])
+-  return node('Constant', [], id, [
+-    cat([...sfield(1, 'value'), ...sized(5, tensor), ...scalar(20, 4)]),
+-  ])
+-}
+-function graphPrefix() {
+-  const axis = cat([...sfield(1, 'axis'), ...scalar(3, 0), ...scalar(20, 2)])
+-  const concat = (ids: string[], out: string) =>
+-    node('Concat', ids.map(name), out, [axis])
+-  return [
+-    vector('axis_one', [1]),
+-    vector('zero_2', [0, 0]),
+-    vector('zero_3', [0, 0, 0]),
+-    vector('zero_5', [0, 0, 0, 0, 0]),
+-    vector('zero_7', [0, 0, 0, 0, 0, 0, 0]),
+-    vector('two', [2]),
+-    vector('flatten', [0, 0, -1]),
+-    node('Shape', ['phone'], 'phone_shape'),
+-    node('Gather', [name('phone_shape'), name('axis_one')], 'length'),
+-    node('Sub', [name('length'), name('axis_one')], 'length_minus_one'),
+-    node('Mul', [name('length'), name('two')], 'double_length'),
+-    concat(['zero_2', 'length', 'double_length'], 'reverse_shape'),
+-    concat(['zero_5', 'length_minus_one'], 'flat_right'),
+-    concat(['zero_7', 'length_minus_one'], 'square_right'),
+-    concat(['zero_2', 'length', 'zero_3'], 'flat_left'),
+-  ].flatMap((n) => sized(1, n))
+-}
+-const relativeOps = {
+-  Pad_2: {
+-    op: 'Pad',
+-    suffix: 'flat_right',
+-    input: 'Cast_5_output_0',
+-    data: 'Reshape_7_output_0',
+-  },
+-  Pad_3: {
+-    op: 'Pad',
+-    suffix: 'square_right',
+-    input: 'Cast_8_output_0',
+-    data: 'Softmax_output_0',
+-  },
+-  Pad_4: {
+-    op: 'Pad',
+-    suffix: 'flat_left',
+-    input: 'Cast_10_output_0',
+-    data: 'Reshape_13_output_0',
+-  },
+-  Reshape_13: {
+-    op: 'Reshape',
+-    suffix: 'flatten',
+-    input: 'Concat_13_output_0',
+-    data: 'Pad_3_output_0',
+-  },
+-  Reshape_16: {
+-    op: 'Reshape',
+-    suffix: 'reverse_shape',
+-    input: 'Concat_17_output_0',
+-    data: 'Pad_4_output_0',
+-  },
+-} as const
+-function adaptGraph(graph: Bytes) {
+-  const changed = new Set<string>()
+-  const parts = graphPrefix()
+-  for (const field of fields(graph)) {
+-    if (field.id !== 1) {
+-      parts.push(graph.subarray(field.from, field.end))
+-      continue
+-    }
+-    if (field.wire !== 2) fail()
+-    const n = Array.from(fields(field.value))
+-    const read = (id: number) =>
+-      decoder.decode(n.find((f) => f.id === id)?.value)
+-    if (read(3).startsWith(prefix)) fail()
+-    const m =
+-      /^\/enc_p\/encoder\/attn_layers\.([0-5])\/(Pad_[234]|Reshape_13|Reshape_16)$/.exec(
+-        read(3),
+-      )
+-    if (!m) {
+-      parts.push(graph.subarray(field.from, field.end))
+-      continue
+-    }
+-    const base = '/enc_p/encoder/attn_layers.' + m[1] + '/'
+-    const details = relativeOps[m[2] as keyof typeof relativeOps]
+-    const inputs = n.filter((f) => f.id === 1)
+-    const key = m[1] + ':' + m[2]
+-    if (
+-      changed.has(key) ||
+-      read(4) !== details.op ||
+-      decoder.decode(inputs[1]?.value) !== base + details.input ||
+-      decoder.decode(inputs[0]?.value) !== base + details.data
+-    )
+-      fail()
+-    changed.add(key)
+-    const replacement = cat(
+-      n.flatMap((f) =>
+-        f === inputs[1]
+-          ? sfield(1, name(details.suffix))
+-          : [field.value.subarray(f.from, f.end)],
+-      ),
+-    )
+-    parts.push(...sized(1, replacement))
+-  }
+-  if (changed.size !== 30) fail()
+-  return parts
+-}
+-export async function aronaContextModel(
+-  original: ArrayBuffer,
+-): Promise<Uint8Array<ArrayBuffer>> {
+-  const data = new Uint8Array(original)
+-  // Exact asset only. No modification to a different revision or to local models.
+-  if (data.byteLength !== 110813665) return data
+-  const digest = Array.from(
+-    new Uint8Array(await crypto.subtle.digest('SHA-256', original)),
+-    (x) => x.toString(16).padStart(2, '0'),
+-  ).join('')
+-  if (digest !== revision) return data
+-  const parts: Bytes[] = []
+-  let found = false
+-  for (const f of fields(data)) {
+-    if (f.id !== 7) {
+-      parts.push(data.subarray(f.from, f.end))
+-      continue
+-    }
+-    if (f.wire !== 2 || found) fail()
+-    found = true
+-    const graph = adaptGraph(f.value)
+-    parts.push(
+-      varint(7 * 8 + 2),
+-      varint(graph.reduce((n, b) => n + b.length, 0)),
+-      ...graph,
+-    )
+-  }
+-  if (!found) fail()
+-  return cat(parts)
+-}
+--- /dev/null
++++ b/src/engine/assets/relative-attention.ts
+@@ -0,0 +1,428 @@
++// Restore VITS relative-attention padding/reshaping only for an exact publisher
++// revision and a known frozen operand graph. The inference window, graph IO,
++// cached bytes and trained initializers are never modified or shortened.
++// https://github.com/jaywalnut310/vits/blob/main/attentions.py#L195-L222
++import { publisherVoiceModels } from "./publisher-voice-models";
++
++const fail = () => {
++  throw Error("Unsupported relative-attention graph");
++};
++const encoder = new TextEncoder();
++const decoder = new TextDecoder();
++type Bytes = Uint8Array<ArrayBuffer>;
++type Field = {
++  id: number;
++  wire: number;
++  from: number;
++  end: number;
++  value: Bytes;
++};
++
++function* fields(b: Bytes): Generator<Field> {
++  let i = 0;
++  const read = () => {
++    let n = 0,
++      m = 1;
++    while (i < b.length && m <= 2 ** 49) {
++      const c = b[i++];
++      n += (c & 127) * m;
++      if (c < 128 && Number.isSafeInteger(n)) return n;
++      m *= 128;
++    }
++    return fail();
++  };
++  while (i < b.length) {
++    const from = i,
++      tag = read(),
++      wire = tag % 8,
++      id = Math.floor(tag / 8);
++    if (!id) fail();
++    if (wire === 0) {
++      const start = i;
++      let more = true;
++      for (let n = 0; n < 10 && more; n++) {
++        if (i >= b.length) fail();
++        more = !!(b[i++] & 128);
++      }
++      if (more) fail();
++      yield { id, wire, from, end: i, value: b.subarray(start, i) };
++      continue;
++    }
++    const size = wire === 2 ? read() : wire === 1 ? 8 : wire === 5 ? 4 : fail();
++    if (size > b.length - i) fail();
++    const value = b.subarray(i, i + size);
++    i += size;
++    yield { id, wire, from, end: i, value };
++  }
++}
++function varint(n: number) {
++  const out: number[] = [];
++  while (n >= 128) {
++    out.push((n % 128) | 128);
++    n = Math.floor(n / 128);
++  }
++  out.push(n);
++  return Uint8Array.from(out);
++}
++function cat(parts: Bytes[]) {
++  const out = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
++  let i = 0;
++  for (const part of parts) {
++    out.set(part, i);
++    i += part.length;
++  }
++  return out;
++}
++const str = (s: string) => encoder.encode(s);
++const sized = (id: number, b: Bytes) => [
++  varint(id * 8 + 2),
++  varint(b.length),
++  b,
++];
++const scalar = (id: number, n: number) => [varint(id * 8), varint(n)];
++const sfield = (id: number, s: string) => sized(id, str(s));
++const prefix = "vela_frozen_vits_relpos_v1_";
++const name = (s: string) => prefix + s;
++function node(
++  op: string,
++  input: string[],
++  id: string,
++  attributes: Bytes[] = [],
++) {
++  return cat([
++    ...input.flatMap((x) => sfield(1, x)),
++    ...sfield(2, name(id)),
++    ...sfield(3, name(id)),
++    ...sfield(4, op),
++    ...attributes.flatMap((a) => sized(5, a)),
++  ]);
++}
++function vector(id: string, arr: number[]) {
++  const data = new Uint8Array(arr.length * 8),
++    view = new DataView(data.buffer);
++  arr.forEach((v, i) => view.setBigInt64(i * 8, BigInt(v), true));
++  const tensor = cat([
++    ...scalar(1, arr.length),
++    ...scalar(2, 7),
++    ...sized(9, data),
++  ]);
++  return node("Constant", [], id, [
++    cat([...sfield(1, "value"), ...sized(5, tensor), ...scalar(20, 4)]),
++  ]);
++}
++function graphPrefix() {
++  const axis = cat([...sfield(1, "axis"), ...scalar(3, 0), ...scalar(20, 2)]);
++  const concat = (ids: string[], out: string) =>
++    node("Concat", ids.map(name), out, [axis]);
++  return [
++    vector("axis_one", [1]),
++    vector("zero_2", [0, 0]),
++    vector("zero_3", [0, 0, 0]),
++    vector("zero_5", [0, 0, 0, 0, 0]),
++    vector("zero_7", [0, 0, 0, 0, 0, 0, 0]),
++    vector("two", [2]),
++    vector("flatten", [0, 0, -1]),
++    node("Shape", ["phone"], "phone_shape"),
++    node("Gather", [name("phone_shape"), name("axis_one")], "length"),
++    node("Sub", [name("length"), name("axis_one")], "length_minus_one"),
++    node("Mul", [name("length"), name("two")], "double_length"),
++    concat(["zero_2", "length", "double_length"], "reverse_shape"),
++    concat(["zero_5", "length_minus_one"], "flat_right"),
++    concat(["zero_7", "length_minus_one"], "square_right"),
++    concat(["zero_2", "length", "zero_3"], "flat_left"),
++  ].flatMap((n) => sized(1, n));
++}
++const relativeOps = {
++  Pad_2: {
++    op: "Pad",
++    suffix: "flat_right",
++    input: "Cast_5_output_0",
++    data: "Reshape_7_output_0",
++  },
++  Pad_3: {
++    op: "Pad",
++    suffix: "square_right",
++    input: "Cast_8_output_0",
++    data: "Softmax_output_0",
++  },
++  Pad_4: {
++    op: "Pad",
++    suffix: "flat_left",
++    input: "Cast_10_output_0",
++    data: "Reshape_13_output_0",
++  },
++  Reshape_13: {
++    op: "Reshape",
++    suffix: "flatten",
++    input: "Concat_13_output_0",
++    data: "Pad_3_output_0",
++  },
++  Reshape_16: {
++    op: "Reshape",
++    suffix: "reverse_shape",
++    input: "Concat_17_output_0",
++    data: "Pad_4_output_0",
++  },
++} as const;
++type GraphNode = {
++  field: Field;
++  nodeFields: Field[];
++  op: string;
++  id: string;
++  outputs: string[];
++  inputs: string[];
++  rawInputs: Field[];
++  attrs: Bytes[];
++};
++const shapeOps = new Set([
++  "Cast",
++  "Concat",
++  "Constant",
++  "ConstantOfShape",
++  "Gather",
++  "Mul",
++  "Reshape",
++  "Shape",
++  "Slice",
++  "Sub",
++  "Transpose",
++  "Unsqueeze",
++]);
++const layerPrefix = (i: number) => "/enc_p/encoder/attn_layers." + i + "/";
++const digest = async (b: Bytes | ArrayBuffer) =>
++  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) =>
++    x.toString(16).padStart(2, "0"),
++  ).join("");
++const hex = (b: Bytes) =>
++  Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
++const approvedProfiles = new Set<string>([
++  // This is the normalized shape-subgraph digest, not the whole model digest.
++  "1d502f987323ea8b12c0a1afbc47a7221ab950dea4379f4836c213ce49c08a29",
++]);
++
++function parseGraph(graph: Bytes) {
++  const byId = new Map<string, GraphNode>();
++  const producers = new Map<string, GraphNode>();
++  for (const f of fields(graph)) {
++    if (f.id !== 1) continue;
++    if (f.wire !== 2) fail();
++    const all = Array.from(fields(f.value));
++    const inputs = all.filter((x) => x.id === 1);
++    const of = (id: number) => all.filter((x) => x.id === id);
++    const id = decoder.decode(of(3)[0]?.value);
++    const op = decoder.decode(of(4)[0]?.value);
++    const domain = decoder.decode(of(7)[0]?.value);
++    const n: GraphNode = {
++      field: f,
++      nodeFields: all,
++      op: domain ? domain + "::" + op : op,
++      id,
++      outputs: of(2).map((x) => decoder.decode(x.value)),
++      inputs: inputs.map((x) => decoder.decode(x.value)),
++      rawInputs: inputs,
++      attrs: of(5).map((x) => x.value),
++    };
++    if (id.startsWith(prefix) || (id && byId.has(id))) fail();
++    if (id) byId.set(id, n);
++    for (const o of n.outputs) {
++      if (!o || o.startsWith(prefix) || producers.has(o)) fail();
++      producers.set(o, n);
++    }
++  }
++  return { byId, producers };
++}
++
++function phoneSequenceIsDynamic(graph: Bytes): boolean {
++  const part = (value: Bytes, field: number, wire: number) =>
++    Array.from(fields(value)).find((f) => f.id === field && f.wire === wire)
++      ?.value;
++  for (const f of fields(graph)) {
++    if (
++      f.id !== 11 ||
++      f.wire !== 2 ||
++      decoder.decode(part(f.value, 1, 2)) !== "phone"
++    )
++      continue;
++    const valueType = part(f.value, 2, 2);
++    const tensor = valueType && part(valueType, 1, 2);
++    const elem = tensor && part(tensor, 1, 0);
++    const shape = tensor && part(tensor, 2, 2);
++    if (!shape || !elem || elem.length !== 1 || elem[0] !== 1) return false;
++    const dim = Array.from(fields(shape)).filter(
++      (d) => d.id === 1 && d.wire === 2,
++    );
++    const batch = dim[0] && part(dim[0].value, 1, 0);
++    const time = dim[1] && part(dim[1].value, 2, 2);
++    const feature = dim[2] && part(dim[2].value, 1, 0);
++    // Tensor shape [1, phone_len, 256 | 768]. A fixed time axis or different
++    // input contract cannot drive even an otherwise recognizable shape DAG.
++    return (
++      dim.length === 3 &&
++      batch?.length === 1 &&
++      batch[0] === 1 &&
++      !!time?.length &&
++      feature?.length === 2 &&
++      feature[0] === 128 &&
++      (feature[1] === 2 || feature[1] === 6)
++    );
++  }
++  return false;
++}
++
++type RelativePlan = {
++  graph: Bytes;
++  field: Field;
++  edges: Map<number, { n: GraphNode; suffix: string }>;
++  profile: string;
++};
++
++/** Inspect only the bounded exporter shape lineage. Layer-local intermediate names
++ * and reused Constant names are immaterial, but the full ONNX attribute bytes,
++ * data-flow order and known Softmax shape anchor are part of the proof. */
++async function inspectRelativeModel(data: Bytes): Promise<RelativePlan | null> {
++  const modelGraphs = Array.from(fields(data)).filter((f) => f.id === 7);
++  if (modelGraphs.length !== 1 || modelGraphs[0].wire !== 2) return null;
++  const field = modelGraphs[0];
++  const graph = field.value;
++  if (!phoneSequenceIsDynamic(graph)) return null;
++  const { byId, producers } = parseGraph(graph);
++  const edges: RelativePlan["edges"] = new Map();
++  const allProfiles: string[][] = [];
++  const shapeNames = new Set(Object.keys(relativeOps));
++  const targetNames =
++    /^\/enc_p\/encoder\/attn_layers\.(\d+)\/(Pad_[234]|Reshape_13|Reshape_16)$/;
++  if (Array.from(byId.keys()).filter((n) => targetNames.test(n)).length !== 30)
++    return null;
++  for (let i = 0; i < 6; i++) {
++    const base = layerPrefix(i);
++    const anchor = base + "Softmax_output_0";
++    if (
++      producers.get(anchor)?.op !== "Softmax" ||
++      producers.get(anchor)?.id !== base + "Softmax"
++    )
++      return null;
++    const seen = new Set<string>();
++    type Shape = string | [string, string[], Shape[]];
++    const memo = new Map<string, Shape>();
++    let allowance = 700;
++    const shapeExpr = (edge: string, depth = 0): Shape => {
++      if (!edge) return "empty";
++      if (edge === anchor) return "layer-softmax-shape-anchor";
++      const previous = memo.get(edge);
++      if (previous) return previous;
++      const n = producers.get(edge);
++      if (
++        !n ||
++        !shapeOps.has(n.op) ||
++        (n.op !== "Constant" && !n.id.startsWith(base)) ||
++        n.outputs.length !== 1 ||
++        n.attrs.some((a) => a.length > 160) ||
++        n.inputs.length > 12 ||
++        depth > 20 ||
++        --allowance < 0 ||
++        seen.has(edge)
++      )
++        return fail();
++      if (n.op !== "Shape" && n.inputs.includes(anchor)) return fail();
++      seen.add(edge);
++      const expression: Shape = [
++        n.op,
++        n.attrs.map(hex),
++        n.inputs.map((x) => shapeExpr(x, depth + 1)),
++      ];
++      seen.delete(edge);
++      memo.set(edge, expression);
++      return expression;
++    };
++    const layer: string[] = [];
++    for (const token of shapeNames) {
++      const details = relativeOps[token as keyof typeof relativeOps];
++      const n = byId.get(base + token);
++      if (
++        !n ||
++        n.op !== details.op ||
++        n.inputs[0] !== base + details.data ||
++        n.inputs[1] !== base + details.input ||
++        n.outputs.length !== 1 ||
++        n.outputs[0] !== base + token + "_output_0" ||
++        (n.op === "Pad"
++          ? n.inputs.length !== 3 || !!n.inputs[2]
++          : n.inputs.length !== 2)
++      )
++        return null;
++      const sig = await digest(
++        str(JSON.stringify([token, n.attrs.map(hex), shapeExpr(n.inputs[1])])),
++      );
++      layer.push(sig);
++      edges.set(n.field.from, { n, suffix: details.suffix });
++    }
++    allProfiles.push(layer);
++  }
++  return {
++    graph,
++    field,
++    edges,
++    profile: await digest(str(JSON.stringify(allProfiles))),
++  };
++}
++
++/** Diagnostic for offline regression tests. It never modifies model bytes. */
++export async function relativeAttentionProfile(
++  original: ArrayBuffer,
++): Promise<string | null> {
++  try {
++    return (
++      (await inspectRelativeModel(new Uint8Array(original)))?.profile ?? null
++    );
++  } catch {
++    return null;
++  }
++}
++
++export async function contextModel(
++  key: string,
++  original: ArrayBuffer,
++): Promise<Bytes> {
++  const data = new Uint8Array(original);
++  const entry = Object.hasOwn(publisherVoiceModels, key)
++    ? publisherVoiceModels[key]
++    : undefined;
++  if (
++    !entry ||
++    data.byteLength !== entry[0] ||
++    (await digest(original)) !== entry[1]
++  )
++    return data;
++  // Unknown/dynamic graphs (including imports) are never rewritten.
++  let plan: RelativePlan | null;
++  try {
++    plan = await inspectRelativeModel(data);
++  } catch {
++    return data;
++  }
++  if (!plan || !approvedProfiles.has(plan.profile)) return data;
++  const parts = graphPrefix();
++  for (const f of fields(plan.graph)) {
++    const target = plan.edges.get(f.from);
++    if (!target) {
++      parts.push(plan.graph.subarray(f.from, f.end));
++      continue;
++    }
++    const n = target.n;
++    const replacement = cat(
++      n.nodeFields.flatMap((nf) =>
++        nf === n.rawInputs[1]
++          ? sfield(1, name(target.suffix))
++          : [n.field.value.subarray(nf.from, nf.end)],
++      ),
++    );
++    parts.push(...sized(1, replacement));
++  }
++  return cat([
++    data.subarray(0, plan.field.from),
++    varint(7 * 8 + 2),
++    varint(parts.reduce((n, b) => n + b.length, 0)),
++    ...parts,
++    data.subarray(plan.field.end),
++  ]);
++}
+--- /dev/null
++++ b/src/engine/assets/publisher-voice-models.ts
+@@ -0,0 +1,251 @@
++// Exact identity metadata only, from the established publisher catalog.
++// Byte identity plus the local shape proof is required; this list does not
++// imply reachability, validation, or redistribution rights.
++export const publisherVoiceModels: Readonly<
++  Record<string, readonly [number, string]>
++> = Object.freeze({
++  "airi.onnx": [
++    110427461,
++    "d1f6d090b74cb8f88dea67d149cf6e8b67d3f582ede033d2d7c2eada4ffa0c79",
++  ],
++  "akane.onnx": [
++    110427461,
++    "e5dd73b1968b1bfa9d4a6a10f451d3866197cb6adb4e53682f0a4c796ad7c9ec",
++  ],
++  "ako.onnx": [
++    115146053,
++    "a0fc370bb8b8dff4a719109d533c3175dcac5b421067c7b5bb527f449a180295",
++  ],
++  "arisu.onnx": [
++    110813665,
++    "772f9aa3a8396fca9ee092c11f93a6623b788e425a43a3c31fe06af7f0635e95",
++  ],
++  "arona.onnx": [
++    110813665,
++    "bf9a5293f3178734e40c5f9a5d9c1933434f7f9aff353c63bb277288fdc56e0e",
++  ],
++  "aru.onnx": [
++    110813665,
++    "d69cbf6b7c91aeaaa742c4b313489198663084562788d90e7ccd25787adbba63",
++  ],
++  "asuna.onnx": [
++    110813665,
++    "1feab8f91332dc0a178b997baab0f0965b4b613df069c4b99185f0516b5129dc",
++  ],
++  "ayane.onnx": [
++    110813665,
++    "162006ad3d8cdf159beca116db16ffb53be51e20d2990d840bf303b4bdebad5a",
++  ],
++  "azusa.onnx": [
++    110034245,
++    "4121f460e157bc9589e9383ad366e143437f74c7c74a7e40f9c826ca896a7f49",
++  ],
++  "geto.onnx": [
++    115532257,
++    "60b389b299b2fd43aa44710d58a0cb6abeb8fe7f297424141bffb3eb8ae968ca",
++  ],
++  "gojo.onnx": [
++    115532257,
++    "d1896506134d26911266c5f23c99697a17d093a062b5caaabd5dbf13eabe8acb",
++  ],
++  "hanae.onnx": [
++    110427461,
++    "06564b08a6986f4eb934d534f5940db722890d4cb18bcfdb11483aa75f2e68dd",
++  ],
++  "hanako.onnx": [
++    110427461,
++    "bf283c2ac261f9da71976305fa3e0eccf7e17974692691756eab0ac49f6c6e50",
++  ],
++  "haruna.onnx": [
++    115146053,
++    "9206df48064202107c61865ab7f09f6c142c2173268e85aa2d0bc95194ede9df",
++  ],
++  "hasumi.onnx": [
++    110427461,
++    "e3fb3a26026c203036769e72c18516f2e4e245bb7447f1d5c6f199c66772fa20",
++  ],
++  "hifumi.onnx": [
++    110034245,
++    "8550c35a71a69895b4fe0f3a4b38a3b1b98cce1c121d35e33921ab09b40d3119",
++  ],
++  "hikari.onnx": [
++    115146053,
++    "60be1c408b2207d11892bce80d52c539e20064cfbec45585eaf48de35e19a486",
++  ],
++  "himari.onnx": [
++    110427461,
++    "96ba10b135f72ef3fa029d1b5c33cd4f4cb2310db35d98c2a462eddace4a7c95",
++  ],
++  "hina.onnx": [
++    110813665,
++    "7962512364d15808b48e8d4d59adc64cdb509c04e5e6dd6c0ce78fefee341846",
++  ],
++  "hinata.onnx": [
++    110427461,
++    "3859e24b3241ceb5c8464d77f22017a8899cdd5db4fea52d61bf5c9b6b0d584f",
++  ],
++  "hoshino.onnx": [
++    110420449,
++    "c72753b89ad18035827f8fc236c82722d6a4578bb8ec80ac353dfaa941c8635c",
++  ],
++  "ichika.onnx": [
++    110427461,
++    "09fb500cfc2cd3d2b787853d9f0bd83ac0cf6381c1f842b84a37854d668f659d",
++  ],
++  "iori.onnx": [
++    110427461,
++    "bd9a583d8377699964e37f659f29588f383eb10990b9dadcd32bb97045a976e0",
++  ],
++  "karin.onnx": [
++    110427461,
++    "3198a890ff7595abf37cf96eb2b9a343eead0d52466674a704e623353f7165c8",
++  ],
++  "kayoko.onnx": [
++    110813665,
++    "70eeb1e76926e1c193fde0da3cf3dfcd7c28a1ee6a951fc834f9239ea593a72f",
++  ],
++  "kazusa.onnx": [
++    110034245,
++    "5153a66335fba7d14a53046ecf51564bda050a8e26e7de06c4bf941e42b41e40",
++  ],
++  "key.onnx": [
++    110813665,
++    "a548c6d95a98a26beac11b0fd2cb9d9e4a72505a4f3f7846a67d09d0c686ce4a",
++  ],
++  "kirara.onnx": [
++    110813665,
++    "f6e1cd66f26242da263e93bbc0e280151dd9b1ed2c451e5d9bbc652270e80601",
++  ],
++  "koharu.onnx": [
++    110813665,
++    "be7aafff166c3c20baaf9908140d2bb0568c8321576deda0102beb325f2e6a2d",
++  ],
++  "koyuki.onnx": [
++    115532257,
++    "dad207130d7acd347eff3a5002190358cd3c6553d36f8178e1d4f2e4ebb1cda7",
++  ],
++  "maki.onnx": [
++    110420449,
++    "c33881471e8660ff4357bea9aa301bd75c0809f0b3b83735c6d1703a0dbfcf07",
++  ],
++  "mari.onnx": [
++    110034245,
++    "8e046676025edd4e613c5243e9477fbce0d569bd45cd5d7bb113b641138c298b",
++  ],
++  "mashiro.onnx": [
++    110427461,
++    "f65bb6999ed34bd3d116f2a351ae43a2ad5b146bde422235c1fb994c923a1b4e",
++  ],
++  "megumi.onnx": [
++    115532257,
++    "33e691f9d79fce4983c4694f8ef1f457a475c61d6e3a4c5af44bbdfabb5e32e9",
++  ],
++  "midori.onnx": [
++    110813665,
++    "ab5bd6c767e761936268fd924813902c1999dcc484bdac8f364809d5258362fc",
++  ],
++  "mika.onnx": [
++    112894433,
++    "ed88a9717474c866b5f30edae491f33a913ad3443640d079cf55ceb8b41063e4",
++  ],
++  "mine.onnx": [
++    110427461,
++    "e01fec428821e735439365733bd3dbc70dbd7924000e2adf66ba8cb668235cf8",
++  ],
++  "miyako.onnx": [
++    115146053,
++    "6972c752f24ad851d19b2926b608f32298e7436f8da3c29c859699917cd9e85d",
++  ],
++  "momoi.onnx": [
++    110813665,
++    "00c4d1f74f03d7caa468321d29d81df3c22981f105fd3aa7998c6cbb25e1c7ef",
++  ],
++  "mutsuki.onnx": [
++    110427461,
++    "7d2853b331abda71d1d4cd3d640d07e3fff006d99a7acae26a06e951f1d1cb7e",
++  ],
++  "nagisa.onnx": [
++    110034245,
++    "e2a115fe323e6d0506e8535e6ff6e89bf02b8faec05edb50ec5f1a03a7f470e4",
++  ],
++  "natsu.onnx": [
++    110427461,
++    "4520b6e37b196bad45c77abecbefda7d9577ea984317adf4b1a3e5e3d8b3c096",
++  ],
++  "noa.onnx": [
++    110813665,
++    "41f93d94f6e987764c6653b0731a837986b49edcc7a6390bcfb8ddace4bafabf",
++  ],
++  "nonomi.onnx": [
++    110813665,
++    "b47bd717b9e7e34415a34f87d8c0a79295202f6c8d76bb279aa097b7275db6a4",
++  ],
++  "nozomi.onnx": [
++    115146053,
++    "0be4c1458e488ade95fca9b7b9478ad28b3b6a437524fc132f9a8e0b3f16929f",
++  ],
++  "reisa.onnx": [
++    110813665,
++    "e17d27c99477811fe14475fba18952d1903430c5f4fa1ed823eb957b4914c4bb",
++  ],
++  "rio.onnx": [
++    110427461,
++    "b2219facf100a3c0b58492addf5e11f12405f0b6271fb94711b8df84dfce7fef",
++  ],
++  "sakurako.onnx": [
++    110427461,
++    "d3203f7733ccb6a5496c5ecdf9137087416b21de20cf61eba7bbd7c1c0dbc49e",
++  ],
++  "seia.onnx": [
++    110813665,
++    "e754de7890a5d9d66cca061caaf3c5c330b3435819d7c6fd6dc1c4778eb52b28",
++  ],
++  "serika.onnx": [
++    110813665,
++    "c2aff7b5eb7fc6795e6a3b16c8b7104d0c95a279d039704559f447330737a6e8",
++  ],
++  "serina.onnx": [
++    110813665,
++    "877539d8058aa4391fb6c3f7c810e969f72e5f6776f6fead5d25856fe17e6242",
++  ],
++  "shiroko.onnx": [
++    110813665,
++    "e98fcfb3f84414398c4f7c867b5b847999639ad8f791d05e2f696e3000743061",
++  ],
++  "sukuna.onnx": [
++    115532257,
++    "ae5ba5078720c93c37a17d0168fed24a00d612b2d0c7c66bda697d435a62c3bf",
++  ],
++  "suzumi.onnx": [
++    110427461,
++    "ad6eeafe3d582ea0ac3bd0e11b449a6eceb001362d7ebd3ca90cb83ae341384e",
++  ],
++  "toji.onnx": [
++    115532257,
++    "b3a86a7cf8df0a496ea02a948beb5354a13eb10de999f0bdbfb3c805e5255a0b",
++  ],
++  "toki.onnx": [
++    110813665,
++    "183995e73947ebd56f30f2cf8a367ef8d7f9564d7034104e1932ba7f6275a373",
++  ],
++  "tsurugi.onnx": [
++    110427461,
++    "b1a64ad790d1bf9d99ff96ecee903158181f99d97e9b38ea51d4a67b7ce9ef94",
++  ],
++  "ui.onnx": [
++    110034245,
++    "26f6f74ec40970038c10444d9cb2c9a6492b109f0b91c6395efb0d85f2f10bb0",
++  ],
++  "yoshimi.onnx": [
++    110427461,
++    "8d40a20265a3416e48b316290d4478c84d293b91e42114ce4822901a99eef073",
++  ],
++  "yuuka.onnx": [
++    110813665,
++    "3e924d45ffcbd7af357a354c273f5a4574dddf883c8602b99b72bdedc56cf911",
++  ],
++  "yuzu.onnx": [
++    110813665,
++    "827b147a83c1b7d59e373f4e8deb4f8e65b812441e169c329dd3e918ea059b18",
++  ],
++});
+--- a/docs/beginner-downloads.md
++++ b/docs/beginner-downloads.md
+@@ -15,10 +15,14 @@
+ 
+ 核对了 61 个既有目录项的原修订版，32 个检索码本已有发布者摘要；其余 29 个从公开静态地址取得，以标准 PPRI 的维度、长度和有限值校验后记录本地摘要。当日所核对的静态分块中，58 项完整。月雪宫子、浅黄睦月、调月莉音仍有原 ONNX 分块 404；首个分块即缺失，因此在提示下载前报告。未替换这三个模型。 
+ 
+-## 阿罗娜已知导出修正
++## RVC 声线兼容处理
+ 
+-当前固定 SHA-256 的 Arona 发布版把相对注意力的部分 reshape/pad 参数冻结在训练导出样例的 100 帧。浏览器只在校验到这个确切文件时，在内存里恢复上游 VITS 中依赖实际帧数的整形和零填充。不修改缓存文件，不修改任何训练参数，也不切短输入或上下文。导入文件与其他内置声线不会套用这项适配。不能由此推断其他声线有相同的运行时兼容性。
++已发现一组既有发布版把 VITS 相对注意力里的 `pad`、`reshape` 形状冻结在 100 帧导出样例。仅当现有目录声线的键名、字节长度和**发布者固定的整包 SHA-256**同时匹配，并且动态 `phone` 输入及六层注意力的全部 30 个目标输入都与已验证的原始形状表达式吻合时，运行时才在内存里恢复按帧计算的形状。规范化签名包含原算子参数、常量字节、计算顺序和对应的 Softmax 张量位置。原始导入/缓存文件、所有训练张量、输入输出含义、采样率和窗口上下文不改动。不符合完整签名的模型保留原图，不套用这项修正；如果原图不能运行，也不会换声线或降采样。
+ 
+-## 后续兼容性抽检
++独立 ONNX Runtime CPU 回归中，阿罗娜、小鸟游星野、圣园未花三款旧导出具有相同的已验证形状特征。这批用例覆盖 v2 的 768 维和 v1 的 256 维；旧图能运行的 100 帧上，同一输入得到逐样本相同的 PCM，包含 600 帧的动态长度保留完整样本数。天雨亚子的既有 48 kHz 模型使用原生动态相对注意力，整图按原始字节执行，未套用适配。
+ 
+-文件可下载、摘要匹配、ONNX 能开启会话并非同一层验证。不要把 HEAD 200 或模型缓存标记当作转换成功。后续每类先抽一份有权使用且已完整发布的原始构建：RVC v1（256 维 HuBERT/PPRI）、RVC v2（768 维，包括明确输入的激励信号），分别覆盖目录中已有 32/40/48 kHz 的一个可用组合。在 Chromium 中用同一组有声、静音和跨窗合成音频，验证原长度、上下文、原生采样率、F0/音高设置、边界连续性及 Float32 WAV；记录 GPU/WASM 的差异。任何固定长度缺陷都单独由精确摘要和原始算法验证，不复用阿罗娜的专属修正，不以其他模型代替。
++实际 Chromium/WASM 检验了现有阿罗娜（40 kHz），并新增小鸟游星野（桌面，40 kHz/64,000 样本）、圣园未花（390px 触屏，32 kHz/51,200 样本）、天雨亚子（桌面，48 kHz/144,000 样本）。三次新角色均从同意下载自动继续，到试听和原采样率 Float32 WAV 导出。浏览器使用私有、原始摘要已核对的精确发布文件回放；真实 HTTPS 可达性预检与推理分开验证。测试输入均为合成音频，未附带输出或模型文件。
++
++文件可下载、原始摘要通过、签名有资格适配、在真实浏览器完成变声是不同层级。完整浏览器验证的标签只绑定到完成真实转换、试听及原采样率 WAV 导出的精确修订；其余角色不标为已通过。月雪宫子、浅黄睦月、调月莉音继续保留在目录，原发布分块缺失时可重试或导入有权使用的兼容模型，不替换声线。
++
++后续优先覆盖目录中同采样率/编码器但不同导出方式的角色、不同输入长度、WebGPU 和低内存设备。有声、静音和跨窗都分开验证；原训练参数、上下文、原生采样率、F0 和 Float32 WAV 不降级。不把技术通过等同于原作角色或演员使用授权，也不暗示已经听评角色相似度。
+--- a/tests/engine.test.ts
++++ b/tests/engine.test.ts
+@@ -399,10 +399,10 @@
+   assert.throws(() => codebook(new ArrayBuffer(2)), /PPRI/)
+ })
+ 
+-test('the Arona shape adapter leaves other model bytes untouched', async () => {
+-  const { aronaContextModel } = await import('../src/engine/assets/arona-attention')
++test('the relative-attention adapter leaves unknown Arona revisions untouched', async () => {
++  const { contextModel } = await import('../src/engine/assets/relative-attention')
+   const original = Uint8Array.of(12, 19, 51, 72)
+-  const out = await aronaContextModel(original.buffer)
++  const out = await contextModel('arona.onnx', original.buffer)
+   assert.equal(out.buffer, original.buffer)
+   assert.deepEqual(out, original)
+ })
+--- /dev/null
++++ b/tests/relative-attention.test.ts
+@@ -0,0 +1,33 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import facts from "../src/facts.json";
++import { publisherVoiceModels } from "../src/engine/assets/publisher-voice-models";
++import {
++  contextModel,
++  relativeAttentionProfile,
++} from "../src/engine/assets/relative-attention";
++
++test("relative-attention graph writes require the exact publisher key, size and hash", async () => {
++  const short = new Uint8Array([0x3a, 0]).buffer;
++  assert.equal((await contextModel("local-hoshino.onnx", short)).buffer, short);
++  assert.equal((await contextModel("constructor", short)).buffer, short);
++  assert.equal((await contextModel("hoshino.onnx", short)).buffer, short);
++  assert.equal(await relativeAttentionProfile(short), null);
++  const wrongRevision = new ArrayBuffer(
++    publisherVoiceModels["hoshino.onnx"][0],
++  );
++  assert.equal(
++    (await contextModel("hoshino.onnx", wrongRevision)).buffer,
++    wrongRevision,
++  );
++});
++
++test("exact publisher graph gates stay in sync with the existing voice catalog", () => {
++  assert.equal(Object.keys(publisherVoiceModels).length, facts.length);
++  for (const [id, , , , , , , , , hash] of facts) {
++    const [bytes, expected] = publisherVoiceModels[`${id}.onnx`];
++    assert.equal(hash, expected);
++    assert.match(expected, /^[0-9a-f]{64}$/);
++    assert(Number.isSafeInteger(bytes) && bytes > 0);
++  }
++});

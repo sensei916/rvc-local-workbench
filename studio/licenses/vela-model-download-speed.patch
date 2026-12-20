@@ -1,0 +1,807 @@
+diff --git a/src/engine/assets/download.ts b/src/engine/assets/download.ts
+index 381aaed..42d8aca 100644
+--- a/src/engine/assets/download.ts
++++ b/src/engine/assets/download.ts
+@@ -1,4 +1,12 @@
+ import publisherPins from './publisher-pins.json'
++import {
++  existingDownloadPartKeys,
++  forgetDownloadParts,
++  getDownloadCooldown,
++  keepDownloadParts,
++  readDownloadPart,
++  saveDownloadCooldown,
++} from './download-cache'
+ 
+ type Resource = {
+   chunks: string[]
+@@ -63,7 +71,41 @@ function safe(path: string) {
+   )
+     throw Error('PATH')
+ }
+-async function get(base: URL, path: string, opts: Options, limit: number) {
++class RateLimitError extends Error {
++  constructor(readonly until: number) {
++    const seconds = Math.max(1, Math.ceil((until - Date.now()) / 1000))
++    super('HTTP 429 · Retry-After ' + seconds + 's')
++  }
++}
++function retryUntil(value: string | null) {
++  const now = Date.now()
++  if (value && /^\d{1,10}$/.test(value.trim()))
++    return now + Math.max(1, Number(value)) * 1000
++  const date = value && Date.parse(value)
++  return date && date > now ? date : now + 30000
++}
++function parallelLimit(override?: number) {
++  const device = globalThis.navigator as (Navigator & {
++    connection?: { saveData?: boolean; effectiveType?: string }
++    userAgentData?: { mobile?: boolean }
++    deviceMemory?: number
++  }) | undefined
++  const connection = device?.connection
++  const limited = connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? '')
++  const portable = device?.userAgentData?.mobile ||
++    /android|iphone|ipad|ipod|mobile/i.test(device?.userAgent ?? '') ||
++    (device?.maxTouchPoints ?? 0) > 1 ||
++    (device?.deviceMemory !== undefined && device.deviceMemory < 4) ||
++    (device?.hardwareConcurrency ?? 8) < 4
++  // Bound simultaneous bodies and digest copies; the browser/CDN still controls
++  // connections and throughput. Metred/slow devices do not ramp concurrency.
++  const max = limited ? 2 : portable ? 4 : 6
++  return Math.min(max, Number.isFinite(override) ? Math.max(1, Math.floor(override!)) : max)
++}
++async function get(
++  base: URL, path: string, opts: Options, limit: number,
++  onRateLimit?: (until: number) => void,
++) {
+   if (path !== 'assets/rvc-models.json') safe(path)
+   const c = new AbortController(),
+     stop = () => c.abort(opts.signal?.reason)
+@@ -85,7 +127,15 @@ async function get(base: URL, path: string, opts: Options, limit: number) {
+       referrerPolicy: 'no-referrer',
+       redirect: 'error',
+     })
++    if (onRateLimit && r.status === 429) {
++      const until = retryUntil(r.headers.get('Retry-After'))
++      onRateLimit(until)
++      await saveDownloadCooldown(base.origin, until)
++      throw new RateLimitError(until)
++    }
+     if (!r.ok || !r.body) throw Error('HTTP ' + r.status + ' · ' + path)
++    const length = Number(r.headers.get('content-length'))
++    if (length > limit) throw Error('SIZE · ' + path)
+     const reader = r.body.getReader(),
+       parts: Uint8Array<ArrayBuffer>[] = []
+     let total = 0
+@@ -172,6 +222,7 @@ export function resolveResources(
+       !spec?.chunks?.length ||
+       !Array.isArray(spec.chunks) ||
+       spec.chunks.length > 512 ||
++      new Set(spec.chunks).size !== spec.chunks.length ||
+       (!paired && !hex.test(expected))
+     )
+       throw Error(
+@@ -364,14 +415,33 @@ export async function download(
+   const total = plans.every((p) => p.spec.totalSize)
+     ? plans.reduce((s, p) => s + p.spec.totalSize!, 0)
+     : 0
++  const maxWorkers = parallelLimit(opts.parallel)
+   let done = 0,
+     loaded = 0
++  const throttle = new Map<string, number>()
++  const initial = await Promise.all(
++    [...new Set(mirrors.map(m => m.origin))].map(async origin =>
++      [origin, await getDownloadCooldown(origin)] as const,
++    ),
++  )
++  for (const [origin, until] of initial) throttle.set(origin, until)
++  const acquire = async (base: URL, path: string, o: Options, limit: number) => {
++    const until = throttle.get(base.origin) ?? 0
++    if (until > Date.now()) throw new RateLimitError(until)
++    return get(base, path, o, limit, until => {
++      throttle.set(base.origin, Math.max(throttle.get(base.origin) ?? 0, until))
++    })
++  }
+   for (const { key, spec, expected, paired } of plans) {
+-    // Preserve the pre-existing two-origin legacy policy. The documented new
+-    // static origin is first for pinned assets, never a shortcut for unpinned ones.
++    // Keep whole-asset verification serial to bound peak assembly/validation memory.
++    // Before that, allow more direct chunks in flight on capable connections.
+     const endpoints = paired
+       ? mirrors.filter((r) => r.href === official || r.href === rawMirror)
+       : mirrors
++    const partKeys = !paired && spec.chunks.length > 1 && hex.test(expected)
++      ? (spec.chunkSha256?.map((h, i) => expected + '/' + i + '/' + h) ?? [])
++      : []
++    const resumeKeys = partKeys.length ? await existingDownloadPartKeys() : new Set<string>()
+     const mark = done,
+       bytes = loaded
+     for (let round = 0; ; round++) {
+@@ -379,93 +449,113 @@ export async function download(
+       const signal = opts.signal
+         ? AbortSignal.any([opts.signal, abort.signal])
+         : abort.signal
+-      const pieces: Blob[] = []
++      const pieces: Blob[] = [],
++        commits: Promise<void>[] = []
++      let pending: { key: string; data: Blob }[] = []
++      const stage = () => {
++        if (!pending.length) return
++        commits.push(keepDownloadParts(pending))
++        pending = []
++      }
+       let index = 0,
+-        size = 0
++        size = 0,
++        assembling = false
+       const next = async () => {
+         while (index < spec.chunks.length) {
+           signal.throwIfAborted()
+           const i = index++,
+-            path = spec.chunks[i]
+-          let last: unknown
+-          for (
+-            let attempt = 0;
+-            attempt < Math.max(2, endpoints.length);
+-            attempt++
+-          ) {
+-            signal.throwIfAborted()
+-            try {
+-              const base = endpoints[(round + attempt) % endpoints.length]
+-              const b = await get(
+-                base,
+-                path,
+-                { ...opts, signal },
+-                Math.min(spec.totalSize ?? 650000000, 650000000),
+-              )
+-              if (paired) {
+-                // Both independently fetched copies must match before the part enters the assembly.
+-                const peers = endpoints.filter((m) => m !== base)
+-                const other = await firstOf(
+-                  peers,
+-                  { ...opts, signal },
+-                  (peer) => get(peer, path, { ...opts, signal }, b.size),
+-                )
+-                if (
+-                  b.size !== other.size ||
+-                  (await sha(await b.arrayBuffer())) !==
+-                    (await sha(await other.arrayBuffer()))
++            path = spec.chunks[i],
++            digest = spec.chunkSha256?.[i],
++            partKey = partKeys[i]
++          let part = resumeKeys.has(partKey) ? await readDownloadPart(partKey) : undefined
++          if (part && (await sha(await part.arrayBuffer())) !== digest) {
++            await forgetDownloadParts([partKey])
++            part = undefined
++          }
++          if (!part) {
++            let last: unknown
++            for (
++              let attempt = 0;
++              attempt < Math.max(2, endpoints.length);
++              attempt++
++            ) {
++              signal.throwIfAborted()
++              try {
++                const base = endpoints[(round + attempt) % endpoints.length]
++                const b = await acquire(
++                  base, path, { ...opts, signal },
++                  Math.min(spec.totalSize ?? 650000000, 650000000),
+                 )
+-                  throw Error('MIRROR SHA-256 · ' + path)
++                if (paired) {
++                  // Legacy unpinned files still require both approved copies.
++                  const other = await acquire(
++                    endpoints.find(m => m !== base)!, path, { ...opts, signal },
++                    b.size,
++                  )
++                  if (
++                    b.size !== other.size ||
++                    (await sha(await b.arrayBuffer())) !==
++                      (await sha(await other.arrayBuffer()))
++                  )
++                    throw Error('MIRROR SHA-256 · ' + path)
++                }
++                if (!b.size || (digest && (await sha(await b.arrayBuffer())) !== digest))
++                  throw Error('SHA-256 · ' + path)
++                signal.throwIfAborted()
++                if (partKey) {
++                  pending.push({ key: partKey, data: b })
++                  if (pending.length >= 3) stage()
++                }
++                part = b
++                break
++              } catch (e) {
++                if (e instanceof RateLimitError) throw e // Do not evade 429 via another mirror.
++                last = e
+               }
+-              if (
+-                !b.size ||
+-                (spec.chunkSha256 &&
+-                  (await sha(await b.arrayBuffer())) !== spec.chunkSha256[i])
+-              )
+-                throw Error('SHA-256 · ' + path)
+-              signal.throwIfAborted()
+-              if ((size += b.size) > (spec.totalSize ?? 650000000))
+-                throw Error('SIZE · ' + key)
+-              pieces[i] = b
+-              loaded += b.size
+-              done++
+-              notify(Math.min(0.999, done / count), key, loaded, total)
+-              break
+-            } catch (e) {
+-              last = e
+             }
++            if (!part) throw last
+           }
+-          if (!pieces[i]) throw last
++          signal.throwIfAborted()
++          if (size + part.size > (spec.totalSize ?? 650000000))
++            throw Error('SIZE · ' + key)
++          size += part.size
++          pieces[i] = part
++          loaded += part.size
++          done++
++          notify(Math.min(0.999, done / count), key, loaded, total)
+         }
+       }
+       try {
+         notify(done / count, key, loaded, total)
+         await Promise.all(
+           Array.from(
+-            {
+-              length: Math.min(
+-                spec.chunks.length,
+-                Math.max(1, Math.min(4, opts.parallel ?? 3)),
+-              ),
+-            },
++            { length: Math.min(spec.chunks.length, paired ? Math.min(2, maxWorkers) : maxWorkers) },
+             next,
+           ),
+         )
+         signal.throwIfAborted()
++        stage()
++        assembling = true
+         if (spec.totalSize && spec.totalSize !== size)
+           throw Error('SIZE · ' + key)
++        // Complete model storage still independently checks the whole-file digest
++        // and model signature. Staged parts are not visible to the engine.
+         await save(key, new Blob(pieces), expected)
++        await Promise.all(commits)
++        await forgetDownloadParts(partKeys)
+         notify(done / count, key, loaded, total)
+         break
+       } catch (e) {
+         abort.abort()
++        stage()
++        await Promise.all(commits)
+         opts.signal?.throwIfAborted()
+-        if (
+-          paired ||
+-          round + 1 >= endpoints.length ||
+-          !/(SHA-256|SIZE)/.test(String(e))
+-        )
++        if (!/(SHA-256|SIZE)/.test(String(e))) throw e
++        if (partKeys.length) {
++          if (assembling) await forgetDownloadParts(partKeys)
+           throw e
++        }
++        if (paired || round + 1 >= endpoints.length) throw e
+         done = mark
+         loaded = bytes
+       } finally {
+diff --git a/src/engine/assets/download-cache.ts b/src/engine/assets/download-cache.ts
+new file mode 100644
+index 0000000..7f3ab44
+--- /dev/null
++++ b/src/engine/assets/download-cache.ts
+@@ -0,0 +1,121 @@
++import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
++
++interface DownloadCache extends DBSchema {
++  pieces: { key: string; value: Blob }
++  metadata: { key: string; value: { size: number; time: number } }
++  cooldown: { key: string; value: number }
++}
++
++let connection: Promise<IDBPDatabase<DownloadCache>> | undefined
++const ttl = 24 * 60 * 60 * 1000
++const cap = 256 * 1024 * 1024
++
++async function cache() {
++  return connection ??= openDB<DownloadCache>('vela-studio-download-staging', 1, {
++    upgrade(db) {
++      db.createObjectStore('pieces')
++      db.createObjectStore('metadata')
++      db.createObjectStore('cooldown')
++    },
++    terminated() { connection = undefined },
++  }).catch(e => {
++    connection = undefined
++    throw e
++  })
++}
++
++// Optional recovery storage, separate from the cache of verified complete models.
++// Staging keys include both the whole-file pin and the expected chunk digest.
++export async function readDownloadPart(key: string) {
++  try {
++    const db = await cache()
++    const tx = db.transaction(['pieces', 'metadata'])
++    const part = await tx.objectStore('pieces').get(key)
++    const meta = await tx.objectStore('metadata').get(key)
++    await tx.done
++    return meta && Date.now() - meta.time < ttl && part instanceof Blob && part.size === meta.size
++      ? part : undefined
++  } catch { return undefined }
++}
++
++type StagedPart = { key: string; data: Blob }
++export async function existingDownloadPartKeys() {
++  try { return new Set(await (await cache()).getAllKeys('metadata')) }
++  catch { return new Set<string>() }
++}
++
++export async function keepDownloadParts(items: StagedPart[]) {
++  // Never copy unbounded custom blobs into staging. A batch overlaps network
++  // transfers; only completed transactions survive a hard worker cancellation.
++  items = items.filter(({ data }) => data.size <= 32 * 1024 * 1024)
++  if (!items.length) return
++  try {
++    const db = await cache()
++    const tx = db.transaction(['pieces', 'metadata'], 'readwrite')
++    const meta = tx.objectStore('metadata'),
++      pieces = tx.objectStore('pieces')
++    const now = Date.now(),
++      incoming = new Set(items.map(x => x.key))
++    let total = items.reduce((n, x) => n + x.data.size, 0)
++    const [keys, entries] = await Promise.all([meta.getAllKeys(), meta.getAll()])
++    const removals: string[] = []
++    const rows: { key: string; size: number; time: number }[] = []
++    for (let i = 0; i < keys.length; i++) {
++      const key = keys[i], record = entries[i]
++      if (incoming.has(key)) continue
++      if (now - record.time >= ttl) removals.push(key)
++      else { rows.push({ key, ...record }); total += record.size }
++    }
++    rows.sort((a, b) => a.time - b.time)
++    for (const row of rows) {
++      if (total <= cap) break
++      removals.push(row.key)
++      total -= row.size
++    }
++    await Promise.all([
++      ...removals.flatMap(key => [meta.delete(key), pieces.delete(key)]),
++      ...items.flatMap(({ key, data }) => [
++        meta.put({ size: data.size, time: now }, key), pieces.put(data, key),
++      ]),
++      tx.done,
++    ])
++  } catch { /* Quota, privacy mode, or unavailable storage: download still works. */ }
++}
++
++export async function forgetDownloadParts(keys: string[]) {
++  if (!keys.length) return
++  try {
++    const tx = (await cache()).transaction(['pieces', 'metadata'], 'readwrite')
++    await Promise.all([
++      ...keys.flatMap(key => [
++        tx.objectStore('metadata').delete(key),
++        tx.objectStore('pieces').delete(key),
++      ]),
++      tx.done,
++    ])
++  } catch { /* Best effort. Readers still check age, size and digest. */ }
++}
++
++export async function clearDownloadParts() {
++  try {
++    const tx = (await cache()).transaction(['pieces', 'metadata'], 'readwrite')
++    await Promise.all([
++      tx.objectStore('pieces').clear(),
++      tx.objectStore('metadata').clear(),
++      tx.done,
++    ])
++  } catch { /* No staging DB in restricted contexts. */ }
++}
++
++export async function getDownloadCooldown(origin: string) {
++  try { return (await (await cache()).get('cooldown', origin)) ?? 0 }
++  catch { return 0 }
++}
++
++export async function saveDownloadCooldown(origin: string, until: number) {
++  try {
++    const tx = (await cache()).transaction('cooldown', 'readwrite')
++    const later = Math.max((await tx.store.get(origin)) ?? 0, until)
++    await Promise.all([tx.store.put(later, origin), tx.done])
++  } catch { /* The active job still honors the server's limit. */ }
++}
+diff --git a/src/engine/store.ts b/src/engine/store.ts
+index b61b2cb..f0449ff 100644
+--- a/src/engine/store.ts
++++ b/src/engine/store.ts
+@@ -1,5 +1,6 @@
+ import { download, inspectDownload, sha, type AssetOptions } from './assets/download'
+ import { validateSignature } from './assets/signature'
++import { clearDownloadParts } from './assets/download-cache'
+ import publisherPins from './assets/publisher-pins.json'
+ export { sha }
+ import { openDB } from 'idb'
+@@ -104,6 +105,7 @@ export async function clear() {
+   const tx = d.transaction(['files', 'details', 'custom'], 'readwrite')
+   for (const n of tx.objectStoreNames) await tx.objectStore(n).clear()
+   await tx.done
++  await clearDownloadParts()
+ }
+ async function save(
+   key: string,
+diff --git a/src/i18n/index.ts b/src/i18n/index.ts
+index 75d2d36..a6c8826 100644
+--- a/src/i18n/index.ts
++++ b/src/i18n/index.ts
+@@ -56,10 +56,18 @@ export function message(error: unknown, t: (a: string, b: string) => string) {
+       '无法录音，请检查麦克风及浏览器权限。',
+       'Check your microphone and browser permission.',
+     )
++  const retry = m.match(/HTTP 429 · Retry-After (\d+)s/)
++  if (retry) {
++    const seconds = Number(retry[1])
++    return t(
++      '来源暂时限流，请约 ' + seconds + ' 秒后重试。已校验并缓存的分块会复用。',
++      'The source is rate-limiting downloads. Retry in about ' + seconds + ' seconds; verified cached parts are reused.',
++    )
++  }
+   if (/FETCH|HTTP|MISSING|fetch|TIMEOUT|Timeout/.test(m))
+     return t(
+-      '暂时取不到声线资源，已下载并校验的完整文件会保留。你可以重试或检查模型来源。',
+-      'Voice files could not be fetched. Verified complete files are kept. Retry or check the model source.',
++      '暂时取不到声线资源，已校验并缓存的文件和分块会保留。你可以重试或检查模型来源。',
++      'Voice files could not be fetched. Verified cached files and parts are kept. Retry or check the model source.',
+     )
+   if (/Quota/.test(m))
+     return t(
+diff --git a/tests/download.test.ts b/tests/download.test.ts
+new file mode 100644
+index 0000000..79e4e78
+--- /dev/null
++++ b/tests/download.test.ts
+@@ -0,0 +1,106 @@
++import 'fake-indexeddb/auto'
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { download, inspectDownload, sha } from '../src/engine/assets/download'
++import { clearDownloadParts, keepDownloadParts, readDownloadPart } from '../src/engine/assets/download-cache'
++
++test('only approved and digest-verified chunks are resumed and never appear as a complete model', async () => {
++  const previous = globalThis.fetch
++  Object.defineProperty(globalThis, 'location', {
++    value: new URL('https://studio.example/'), configurable: true,
++  })
++  const origin = 'https://download-resume.example/'
++  const bytes = [Uint8Array.of(11, 2), Uint8Array.of(7, 4), Uint8Array.of(6, 8)]
++  const paths = bytes.map((_, i) => 'models/resume-' + i + '.bin')
++  const full = Uint8Array.from(bytes.flatMap(x => Array.from(x)))
++  const whole = await sha(full.buffer)
++  const hashes = await Promise.all(bytes.map(x => sha(x.buffer)))
++  const manifest = {
++    'resume.onnx': { chunks: paths, chunkSha256: hashes, totalSize: full.length, sha256: whole },
++  }
++  const call = { get: [] as number[], head: 0, saves: 0 }
++  let sabotage = false
++  const save = async (_: string, blob: Blob, hash: string) => {
++    assert.equal(hash, whole)
++    assert.equal(await sha(await blob.arrayBuffer()), whole)
++    call.saves++
++  }
++  globalThis.fetch = async (input, init) => {
++    const pathname = new URL(String(input)).pathname.slice(1)
++    if (pathname === 'models/manifest.json') return Response.json(manifest)
++    const i = paths.indexOf(pathname)
++    assert.notEqual(i, -1)
++    if (init?.method === 'HEAD') {
++      call.head++
++      return new Response(null, { headers: { 'content-type': 'application/octet-stream' } })
++    }
++    call.get.push(i)
++    return new Response(sabotage && i === 1 ? new Uint8Array(2) : bytes[i])
++  }
++  try {
++    await inspectDownload(['resume.onnx'], [origin], {}, {})
++    assert.equal(call.head, 1)
++    assert.deepEqual(call.get, [])
++    const cancel = new AbortController()
++    await assert.rejects(
++      download(['resume.onnx'], [origin], {}, { parallel: 1, signal: cancel.signal },
++        p => { if (p > 0) cancel.abort() }, save),
++      { name: 'AbortError' },
++    )
++    assert.deepEqual(call.get, [0])
++    assert.equal(call.saves, 0)
++    const stageKey = whole + '/0/' + hashes[0]
++    assert.ok(await readDownloadPart(stageKey))
++    sabotage = true
++    call.get.length = 0
++    await assert.rejects(download(['resume.onnx'], [origin], {}, { parallel: 1 }, () => {}, save), /SHA-256/)
++    assert.ok(call.get.every(i => i === 1))
++    assert.equal(call.saves, 0)
++    assert.ok(await readDownloadPart(stageKey), 'an unrelated valid part survives a corrupt transfer')
++    // Override the staging row between fresh attempts and ensure the digest is checked again.
++    await keepDownloadParts([{ key: stageKey, data: new Blob([Uint8Array.of(255, 12)]) }])
++    sabotage = false
++    call.get.length = 0
++    await download(['resume.onnx'], [origin], {}, { parallel: 1 }, () => {}, save)
++    assert.deepEqual(call.get, [0, 1, 2])
++    assert.equal(call.saves, 1)
++    assert.equal(await readDownloadPart(stageKey), undefined)
++  } finally {
++    globalThis.fetch = previous
++    Reflect.deleteProperty(globalThis, 'location')
++    await clearDownloadParts()
++  }
++})
++
++test('a 429 Retry-After stops the pool without mirror hopping, including on retry', async () => {
++  const previous = globalThis.fetch
++  Object.defineProperty(globalThis, 'location', {
++    value: new URL('https://studio.example/'), configurable: true,
++  })
++  const roots = ['https://slowdown.example/', 'https://fallback.example/']
++  const data = Uint8Array.of(1, 2, 3)
++  const digest = await sha(data.buffer)
++  let hits: string[] = []
++  globalThis.fetch = async (input) => {
++    const u = new URL(String(input))
++    if (u.pathname === '/models/manifest.json')
++      return Response.json({ 'wait.onnx': {
++        chunks: ['models/slowdown.bin'], sha256: digest, totalSize: 3,
++      } })
++    hits.push(u.origin)
++    return new Response(null, { status: 429, headers: { 'Retry-After': '120' } })
++  }
++  try {
++    const run = () => download(['wait.onnx'], roots, {}, {}, () => {}, async () => {
++      assert.fail('rate-limited bytes must not be saved')
++    })
++    await assert.rejects(run(), /HTTP 429 · Retry-After 120s/)
++    assert.deepEqual(hits, ['https://slowdown.example'])
++    hits = []
++    await assert.rejects(run(), /HTTP 429 · Retry-After (119|120)s/)
++    assert.deepEqual(hits, [])
++  } finally {
++    globalThis.fetch = previous
++    Reflect.deleteProperty(globalThis, 'location')
++  }
++})
+diff --git a/tests/download-bench.mjs b/tests/download-bench.mjs
+new file mode 100644
+index 0000000..ca5b8fa
+--- /dev/null
++++ b/tests/download-bench.mjs
+@@ -0,0 +1,199 @@
++import { createHash } from 'node:crypto'
++import { createServer as http } from 'node:http'
++import { resolve } from 'node:path'
++import { chromium } from 'playwright'
++import { createServer } from 'vite'
++import assert from 'node:assert/strict'
++
++const before = process.argv[2]
++if (!before) throw Error('Usage: node tests/download-bench.mjs /path/to/baseline-checkout')
++const ratio = process.env.BENCH_THROUGHPUT == 'shared' ? 'shared' : 'per-connection'
++const parts = 24, partBytes = 2 * 2 ** 20, frameBytes = 128 * 2 ** 10
++const payload = Array.from({ length: parts }, (_, i) => Buffer.alloc(partBytes, i))
++const digest = b => createHash('sha256').update(b).digest('hex')
++const key = 'sample.onnx'
++const manifest = {
++  [key]: {
++    chunks: payload.map((_, i) => 'models/synthetic-' + i + '.bin'),
++    chunkSha256: payload.map(digest),
++    sha256: digest(Buffer.concat(payload)),
++    totalSize: partBytes * parts,
++  },
++}
++const sleep = ms => new Promise(r => setTimeout(r, ms))
++async function serve(root) {
++  const vite = await createServer({
++    root, configFile: false, server: { middlewareMode: true, hmr: false, ws: false },
++    cacheDir: resolve(root, '.download-bench-cache'),
++  })
++  const counters = { active: 0, max: 0, hits: [] }
++  let slot = 0
++  const server = http((req, res) => {
++    if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); return res.end('<!doctype html><title>Download fixture</title>') }
++    if (req.url === '/download-bench-worker.mjs') {
++      res.setHeader('Content-Type', 'text/javascript')
++      return res.end(`
++        import { download } from '/src/engine/assets/download.ts';
++        download(['sample.onnx'], [location.origin + '/'], {}, {},
++          progress => postMessage({progress}), async () => postMessage({complete:true}))
++          .catch(e => postMessage({error:String(e)}));
++      `)
++    }
++    if (req.url === '/models/manifest.json') {
++      res.setHeader('Content-Type', 'application/json')
++      return res.end(JSON.stringify(manifest))
++    }
++    const model = req.url?.match(/^\/models\/synthetic-(\d+)\.bin$/)
++    if (!model) return vite.middlewares(req, res)
++    const part = Number(model[1])
++    res.setHeader('Cache-Control', 'no-store')
++    res.setHeader('Content-Length', partBytes)
++    res.setHeader('Content-Type', 'application/octet-stream')
++    if (req.method === 'HEAD') return res.end()
++    counters.hits.push(part)
++    counters.active++
++    counters.max = Math.max(counters.max, counters.active)
++    res.once('close', () => counters.active--)
++    ;(async () => {
++      await sleep(100)
++      for (let i = 0; i < partBytes && !res.destroyed; i += frameBytes) {
++        // Same payload and per-connection congestion window in both versions.
++        // Optional shared bottleneck supplies one 128 KiB frame every 12 ms total.
++        if (ratio === 'shared') {
++          const now = Date.now()
++          slot = Math.max(slot, now) + 12
++          await sleep(slot - now)
++        } else await sleep(12)
++        if (!res.destroyed && !res.write(payload[part].subarray(i, i + frameBytes)))
++          await new Promise(done => {
++            const release = () => {
++              res.off('drain', release)
++              res.off('close', release)
++              done()
++            }
++            res.once('drain', release)
++            res.once('close', release)
++          })
++      }
++      if (!res.destroyed) res.end()
++    })().catch(e => res.destroy(e))
++  })
++  await new Promise(r => server.listen(0, '127.0.0.1', r))
++  return {
++    origin: 'http://127.0.0.1:' + server.address().port,
++    counters,
++    async close() { server.closeAllConnections(); await Promise.all([vite.close(), new Promise(r => server.close(r))]) },
++  }
++}
++const baseline = await serve(resolve(before))
++const current = await serve(process.cwd())
++const browser = await chromium.launch({
++  executablePath: process.env.CHROME_PATH || undefined,
++  args: ['--no-sandbox', '--disable-dev-shm-usage'],
++})
++const profiles = {
++  desktop: { viewport: { width: 1440, height: 900 } },
++  mobile: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
++    userAgent: 'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 Chrome/133.0.0.0 Mobile Safari/537.36' },
++}
++async function prepare(which, profile) {
++  const context = await browser.newContext(profiles[profile])
++  const page = await context.newPage()
++  await page.goto(which.origin)
++  await page.evaluate(async ({ digest }) => {
++    const { download, inspectDownload, sha } = await import('/src/engine/assets/download.ts')
++    globalThis.runDownload = async abortAfter => {
++      const started = performance.now()
++      const c = new AbortController()
++      const report = { ok: false, code: null, first: null }
++      try {
++        await download(['sample.onnx'], [location.origin + '/'], {}, { signal: c.signal },
++          p => { if (p > 0 && report.first === null) report.first = performance.now() - started
++                 if (abortAfter && p >= abortAfter) c.abort() },
++          async (key, blob, expected) => {
++            if (key !== 'sample.onnx' || expected !== digest || await sha(await blob.arrayBuffer()) !== digest)
++              throw Error('SHA mismatch')
++            report.ok = true
++          })
++      } catch (e) { report.code = e.name + ' ' + e.message }
++      return { ...report, ms: Math.round(performance.now() - started) }
++    }
++    const info = await inspectDownload(['sample.onnx'], [location.origin + '/'], {}, {})
++    if (!info.completeSize) throw Error('preflight')
++  }, { digest: manifest[key].sha256 })
++  assert.deepEqual(which.counters.hits, [])
++  return { context, page }
++}
++async function cold(which, profile) {
++  which.counters.max = 0
++  which.counters.hits.length = 0
++  const { context, page } = await prepare(which, profile)
++  try {
++    const info = await page.evaluate(() => runDownload())
++    assert.ok(info.ok, JSON.stringify(info))
++    assert.equal(which.counters.hits.length, parts)
++    assert.equal(new Set(which.counters.hits).size, parts)
++    return { ...info, concurrency: which.counters.max }
++  } finally { await context.close() }
++}
++async function resume(which, hard = false) {
++  which.counters.max = 0
++  which.counters.hits.length = 0
++  const { context, page } = await prepare(which, 'mobile')
++  try {
++    if (hard) {
++      await page.evaluate(() => new Promise((resolve, reject) => {
++        const worker = new Worker('/download-bench-worker.mjs', { type: 'module' })
++        const timer = setTimeout(() => { worker.terminate(); reject(Error('Worker cancel timeout')) }, 15000)
++        worker.onerror = e => { clearTimeout(timer); worker.terminate(); reject(Error(e.message)) }
++        worker.onmessage = ({ data }) => {
++          if (data.progress >= 0.35 || data.error || data.complete) {
++            clearTimeout(timer); worker.terminate()
++            if (data.progress >= 0.35) resolve()
++            else reject(Error(data.error || 'Worker unexpectedly finished'))
++          }
++        }
++      }))
++    } else {
++      const stopped = await page.evaluate(() => runDownload(0.25))
++      assert.ok(stopped.code.startsWith('AbortError'), JSON.stringify(stopped))
++    }
++    const first = which.counters.hits.length
++    // Document reload loses in-memory state; IndexedDB must retain verified pieces.
++    await page.reload()
++    const elapsed = await page.evaluate(async digest => {
++      const { download, sha } = await import('/src/engine/assets/download.ts')
++      const start = performance.now()
++      await download(['sample.onnx'], [location.origin + '/'], {}, {},
++        () => {}, async (_, data, hash) => {
++          if (hash !== digest || await sha(await data.arrayBuffer()) !== digest) throw Error('SHA mismatch')
++        })
++      return Math.round(performance.now() - start)
++    }, manifest[key].sha256)
++    return { beforeCancelRequests: first, retryChunks: which.counters.hits.length - first, retryMs: elapsed }
++  } finally { await context.close() }
++}
++try {
++  for (const profile of process.env.BENCH_MODE === 'resume' ? [] : Object.keys(profiles)) {
++    const result = { profile, linkShape: ratio, baseline: [], current: [] }
++    for (let n=0; n<(ratio==='shared'?1:3); n++) {
++      const order = n % 2 ? ['current', 'baseline'] : ['baseline', 'current']
++      for (const version of order)
++        result[version].push(await cold(version === 'baseline' ? baseline : current, profile))
++    }
++    console.log(JSON.stringify(result))
++  }
++  if (ratio === 'per-connection') {
++    const b = await resume(baseline), a = await resume(current)
++    assert.equal(b.retryChunks, parts)
++    assert.ok(a.retryChunks <= parts - 6)
++    console.log(JSON.stringify({ resume: { baseline: b, current: a } }))
++    const hardB = await resume(baseline, true), hardA = await resume(current, true)
++    assert.equal(hardB.retryChunks, parts)
++    assert.ok(hardA.retryChunks <= parts - 3)
++    console.log(JSON.stringify({ workerTerminate: { baseline: hardB, current: hardA } }))
++  }
++} finally {
++  await browser.close()
++  await Promise.all([baseline.close(), current.close()])
++}
+diff --git a/docs/download-speed.md b/docs/download-speed.md
+new file mode 100644
+index 0000000..62b1aca
+--- /dev/null
++++ b/docs/download-speed.md
+@@ -0,0 +1,20 @@
++# Model download optimization
++
++The user still approves missing model assets before the first binary request. The downloader keeps the configured direct publisher first, the existing mirror policy, and all chunk, model-assembly and signature checks. It does not proxy traffic, change weights, adjust quality or override server limits.
++
++- The former pool was three requests per asset. The new ceiling is six on capable desktop connections, four on portable or low-memory devices, and two with data-saver/2G indicators. Legacy two-origin verification remains bounded and unchanged. Each complete model is still assembled and verified separately.
++- Digest-verified chunks can be resumed after a failed or interrupted download. They go into a separate, optional 256 MiB staging cache, with 24-hour eligibility and revalidation on reuse. Successfully saved models remove their staged chunks. The cache-clearing control clears staged parts too. Private browsing or quota can disable staging; any parts that were not fully verified and saved are fetched again.
++- A model GET receiving HTTP 429 pauses that origin before the next request, honors exposed Retry-After (seconds or HTTP date), and stops rather than hopping to another mirror to evade a limit. If the server does not expose the header through CORS, the client waits at least 30 seconds before trying that origin again. The app does not upload audio or models.
++
++## Reproducible Chromium check
++
++Run `CHROME_PATH=/path/to/chromium node tests/download-bench.mjs /path/to/baseline` from this checkout with the project's normal dependencies. It downloads the same 24 synthetic 2 MiB chunks from localhost using the real downloader and verifies the assembled digest in both versions. The fixture delays each request by 100 ms and sends one 128 KiB frame per 12 ms per connection. It rejects duplicate requests and binary requests during preflight.
++
++| Profile | Old median | New median | Time change |
++|---|---:|---:|---:|
++| Desktop, requests 3 → 6 | 4.43 s | 3.05 s | 31% shorter |
++| Mobile emulation, requests 3 → 4 | 4.97 s | 4.05 s | 19% shorter |
++
++Each median is three cold runs with alternating baseline/new order. With a single shared bandwidth cap (`BENCH_THROUGHPUT=shared`), one check per profile produced 6.20→6.39 s desktop and 6.28→6.67 s mobile; a saturated shared link gains no throughput from more requests. These are controlled synthetic transfers, not live CDN or physical phone speed claims.
++
++In a reload-after-cancel run at 25% progress, the old build re-requested 24 chunks, and the new build re-requested 18 (12 MiB avoided). In a separate test immediately terminating the real worker at 35%, the new build re-requested 20 instead of 24 (8 MiB avoided); chunks whose disk writes were not committed were fetched again. Both restarted jobs verified the whole expected digest. Unit tests cover corrupt staged bytes, corrupt network parts, no preapproval binary transfer, and 429 without mirror hopping.
