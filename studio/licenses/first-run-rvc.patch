@@ -1,0 +1,1465 @@
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -49,6 +49,7 @@
+   Format,
+   Entry,
+   Range,
++  DownloadConsent,
+ } from './contracts/engine'
+ import { engine, selectEngine } from './adapters'
+ import { English, useT, message, clock, fmt } from './i18n'
+@@ -104,10 +105,14 @@
+ const query = new URLSearchParams(location.search)
+ const firstDemo =
+   query.has('demo') || (!query.has('rvc') && saved('mode', 'rvc') === 'demo')
++// Browser storage displays binary units elsewhere; download estimates use decimal MB/GB.
++const transferSize = (bytes: number) => bytes >= 1e9
++  ? (bytes / 1e9).toFixed(2) + ' GB'
++  : (bytes / 1e6).toFixed(bytes < 100e6 ? 1 : 0) + ' MB'
+ const mirrors = (v: string) => (v === 'local' ? [] : v ? [v] : undefined)
+ selectEngine(firstDemo)
+ type Panel =
+-  'models' | 'collections' | 'history' | 'advanced' | 'export' | 'engine'
++  'models' | 'collections' | 'history' | 'advanced' | 'export' | 'engine' | 'model-download'
+ function Root() {
+   const [en, language] = useState(saved('language', 'zh') === 'en')
+   useLayoutEffect(() => {
+@@ -129,6 +134,9 @@
+   const [dark, theme] = useState(saved('theme', 'light') === 'dark'),
+     [demo, demoMode] = useState(firstDemo),
+     [mirror, source] = useState(''),
++    [modelConsent, showConsent] = useState<DownloadConsent | null>(null),
++    [modelIssue, reportModelIssue] = useState(''),
++    [checkingModels, setCheckingModels] = useState(false),
+     [voices, library] = useState<Voice[]>([]),
+     [id, pick] = useState(saved('voice', 'arona')),
+     [lists, collections] = useState<{ name: string; ids: string[] }[]>([])
+@@ -170,7 +178,8 @@
+     job = useRef<AbortController | null>(null),
+     rec = useRef<Capture | undefined>(undefined),
+     toast = useRef(0),
+-    touchedTabs = useRef(false)
++    touchedTabs = useRef(false),
++    decideDownload = useRef<((accepted: boolean) => void) | null>(null)
+   const [lightweight, reduce] = useState(
+     () => matchMedia('(prefers-reduced-motion:reduce)').matches,
+   )
+@@ -271,7 +280,10 @@
+       })
+       ac.signal.throwIfAborted()
+     } catch (e) {
+-      notify(message(e, t))
++      const failure = String(e)
++      if (/MODEL SOURCE NOT PUBLISHED|LOCAL MODELS MISSING|SOURCE (METADATA )?UNAVAILABLE|MODEL DOWNLOAD NOT APPROVED|MODEL FETCH FAILED/.test(failure))
++        reportModelIssue(message(e, t))
++      else if (!/Abort/.test(failure)) notify(message(e, t))
+       throw e
+     } finally {
+       job.current = null
+@@ -279,6 +291,29 @@
+       report(undefined)
+     }
+   }
++  const approveFor = async (plan: Promise<DownloadConsent | null>, task: Task) => {
++    setCheckingModels(true)
++    let detail: DownloadConsent | null
++    try { detail = await plan } finally { setCheckingModels(false) }
++    task.signal?.throwIfAborted()
++    if (!detail) return []
++    await new Promise<void>((resolve, reject) => {
++      const abort = () => finish(false)
++      const finish = (accepted: boolean) => {
++        task.signal?.removeEventListener('abort', abort)
++        decideDownload.current = null
++        showConsent(null)
++        show(undefined)
++        if (accepted && !task.signal?.aborted) resolve()
++        else reject(task.signal?.reason || new DOMException('Cancelled', 'AbortError'))
++      }
++      decideDownload.current = finish
++      task.signal?.addEventListener('abort', abort, { once: true })
++      showConsent(detail)
++      show('model-download')
++    })
++    return detail.keys
++  }
+   const act: Run = (fn) => run(fn).catch(() => {})
+   const choose = (x: Voice) => {
+     if (compare) {
+@@ -318,6 +353,7 @@
+     stop()
+     reset()
+     selectEngine(d, mirrors(m))
++    reportModelIssue('')
+     source(m)
+     demoMode(d)
+     keep('mode', d ? 'demo' : 'rvc')
+@@ -334,6 +370,7 @@
+     task.signal?.throwIfAborted()
+     reset()
+     put(b)
++    reportModelIssue('')
+     title(n)
+     exampleId(sampleIndex)
+     info(h)
+@@ -401,10 +438,15 @@
+   const auto = () =>
+     input &&
+     act(async (task) => {
+-      const r = await engine().computeAutoParameters(input, v.id, {
++      const e = engine()
++      reportModelIssue('')
++      const allowedModelDownloads = demo ? undefined :
++        await approveFor(e.inspectAnalysisAssets(mode, task), task)
++      const r = await e.computeAutoParameters(input, v.id, {
+         ...task,
+         scene,
+         mode,
++        allowedModelDownloads,
+       })
+       set(r.controls)
+       match(r.source)
+@@ -444,6 +486,7 @@
+     }
+     stop()
+     await run(async (task) => {
++      reportModelIssue('')
+       const a = duration > 10 ? Math.max(0, Math.min(range, duration - 10)) : 0
+       const previewRangeSec: Range | undefined =
+         !full && (quick || compare)
+@@ -460,10 +503,15 @@
+         crossfadeMs: fade,
+       }
+       const e = engine()
++      const audition = compare && !full
++      const selectedMode = audition && mode === 'chorus' ? 'voice' : mode
++      const allowedModelDownloads = demo ? undefined :
++        await approveFor(e.inspectConversionAssets(req, selectedMode, audition ? ids : undefined), task)
++      const approvedRequest = { ...req, allowedModelDownloads }
+       const items =
+-        compare && !full
++        audition
+           ? await e.auditionMultipleVoices({
+-              ...req,
++              ...approvedRequest,
+               modelIds: ids,
+               mode: mode === 'song' ? 'song' : 'voice',
+             })
+@@ -474,7 +522,7 @@
+                   : mode === 'chorus'
+                     ? e.convertChorus
+                     : e.convertVoice
+-              )(req),
++              )(approvedRequest),
+             ]
+       task.signal?.throwIfAborted()
+       render(items)
+@@ -493,7 +541,8 @@
+     })
+   }
+   const close = () => {
+-    if (!busy) show(undefined)
++    if (panel === 'model-download' && decideDownload.current) decideDownload.current(false)
++    else if (!busy) show(undefined)
+   }
+   const panelTitle = {
+     advanced: t('进阶调音', 'Advanced tuning'),
+@@ -502,6 +551,7 @@
+     engine: t('选择引擎', 'Choose engine'),
+     history: t('本地历史', 'Local history'),
+     export: t('导出成品', 'Export audio'),
++    'model-download': t('下载所需模型', 'Download required models'),
+   }
+   const restore = (e: Entry) => {
+     setup(e.mode.startsWith('demo'))
+@@ -542,12 +592,14 @@
+       show(undefined)
+     })
+   const taskBox = (
+-    <Presence on={busy}>
+-    {busy && (
++    <Presence on={busy && !modelConsent}>
++    {busy && !modelConsent && (
+     <section className="task motion-enter">
+       <div role="status">
+         <strong>
+-          {progress
++          {checkingModels
++            ? t('检查本地缓存和模型来源…', 'Checking the local cache and model sources…')
++            : progress
+             ? en
+               ? progress.humanMessageEn
+               : progress.humanMessageZh
+@@ -556,7 +608,8 @@
+         {progress ? progress.percent + '%' : ''}
+         <small>
+           {progress?.etaSec ? t('约 ', 'About ') + progress.etaSec + ' s ' : ''}
+-          {progress?.bytesLoaded ? fmt(progress.bytesLoaded) : ''}
++          {progress?.bytesLoaded ? t('已校验 ', 'Verified ') + fmt(progress.bytesLoaded) : ''}
++          {progress?.bytesTotal ? ' / ' + fmt(progress.bytesTotal) : ''}
+         </small>
+         <div className="taskTrack" role="progressbar"
+           aria-label={t('处理进度', 'Processing progress')}
+@@ -661,7 +714,7 @@
+         )
+       : health && health.noiseFloorDb > -38 && !health.isSong
+         ? t('低电平段偏响，建议靠近麦克风', 'Try moving closer to the mic.')
+-        : t('可开始变声', 'Ready to convert')
++        : t('音频已载入', 'Audio loaded')
+   return (
+     <Power.Provider value={effects}>
+       <GlassStyles />
+@@ -1154,7 +1207,20 @@
+                   )}
+                 </small>
+               )}
++              {!demo && (active.some(voice => voice.id !== 'arona') ||
++                (mode === 'chorus' && cues.some(cue => cue.id !== 'arona'))) && (
++                <small className="subtleHelp">
++                  {t('当前预览只实测了阿罗娜的完整流程；其他声线的运行兼容性待验证。',
++                    'Arona is the only voice with an end-to-end run in this preview. Other voices have not been verified at runtime.')}
++                </small>
++              )}
+             </section>
++            {!!modelIssue && !demo && (
++              <section className="modelIssue motion-enter" role="status">
++                <div><strong>{t('没有开始下载', 'Download not available')}</strong><span>{modelIssue}</span></div>
++                <button className="link" onClick={() => open('models')}>{t('导入已授权模型', 'Import authorized models')}</button>
++              </section>
++            )}
+             <section className="deck panel">
+               <div className="deckHead">
+                 <h2>{t('试听台', 'Listen')}</h2>
+@@ -1260,6 +1326,30 @@
+           </>
+         )}
+         <Sheet view={panel} title={panel ? panelTitle[panel] : undefined} close={close}>
++            {panel === 'model-download' && modelConsent && (
++              <div className="modelConsent">
++                <p>
++                  {t('下载所选声线和当前预设所需的全部模型。完成后会自动继续本次操作，音频只在本机处理，不会上传。',
++                    'Download the selected voice and all dependencies for this operation. It resumes automatically, and your audio stays on this device.')}
++                </p>
++                <div className="readout">
++                  {t('缺少 ', 'Missing ')}{modelConsent.keys.length}{t(' 项模型资源', ' model resources')}
++                  {modelConsent.bytes ? ' · ' + t(modelConsent.completeSize ? '约 ' : '已知至少 ', modelConsent.completeSize ? 'about ' : 'at least ') + transferSize(modelConsent.bytes) : ''}
++                  <br />
++                  {modelConsent.completeSize ? t('网络用量不含重试。', 'Transfer estimate excludes retries.') :
++                    t('部分文件的大小没有公布，实际下载可能更多。', 'Some file sizes are not published, so the download may be larger.')}
++                  {modelConsent.paired && <> {t('包含旧资源的双来源校验。', 'Includes two-source verification for legacy files.')}</>}
++                </div>
++                <p>{t('请确认你有权使用所选模型。校验通过的完整模型会保存在此浏览器，之后可以复用。',
++                  'Confirm you are authorized to use these models. Verified files are cached in this browser for reuse.')}</p>
++                <div className="line">
++                  <button data-model-cancel="" onClick={close}>{t('取消', 'Cancel')}</button>
++                  <Glass className="modelApprove" data-model-approve="" onClick={() => decideDownload.current?.(true)}>
++                    {t('确认下载并继续', 'Download and continue')}
++                  </Glass>
++                </div>
++              </div>
++            )}
+             {panel === 'engine' && (
+               <>
+                 <p>
+--- a/src/studio.css
++++ b/src/studio.css
+@@ -1746,3 +1746,21 @@
+     white-space: pre;
+   }
+ }
++
++.modelConsent { display: grid; gap: 14px; }
++.modelConsent .line { display: flex; justify-content: flex-end; gap: 12px; }
++.modelConsent .modelApprove { background: var(--soft); color: var(--a); }
++.modelIssue {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 8px 12px;
++  border: 1px solid var(--line);
++  border-radius: 15px;
++  padding: 12px 14px;
++  background: var(--panel);
++  font-size: 13px;
++}
++.modelIssue > div { display: grid; gap: 3px; min-width: min(100%, 250px); }
++.modelIssue span { color: var(--dim); }
+--- a/src/components/studio/Tools.tsx
++++ b/src/components/studio/Tools.tsx
+@@ -252,7 +252,7 @@
+           })
+         }
+       >
+-        {t('预热基础模型', 'Preload base models')}
++        {t('下载基础模型', 'Download base models')}
+       </Glass>
+       {items.map((x) => (
+         <div key={x.key} className="pair">
+--- a/src/contracts/engine.ts
++++ b/src/contracts/engine.ts
+@@ -34,9 +34,16 @@
+   detail: string
+ }
+ export type Task = { signal?: AbortSignal; onProgress?: (e: Update) => void }
++export type DownloadConsent = {
++  keys: string[]
++  bytes: number
++  completeSize: boolean
++  paired: boolean
++}
++export type DownloadLimit = { allowedModelDownloads?: string[] }
+ export type Segment = { id: string; start: number }
+ export type Range = readonly [number, number]
+-export type Request = Task & {
++export type Request = Task & DownloadLimit & {
+   input: AudioBuffer
+   modelId: string
+   scene?: Scene
+@@ -89,7 +96,7 @@
+   bestStartSec: number
+   bestEndSec: number
+ }
+-export type Options = Task & {
++export type Options = Task & DownloadLimit & {
+   scene?: Scene
+   mode?: Mode
+   modelId?: string
+@@ -122,6 +129,8 @@
+   }>
+   clearCache(): Promise<void>
+   preloadBaseModels(opts?: Task): Promise<void>
++  inspectConversionAssets(req: Request, mode: Mode, audition?: string[]): Promise<DownloadConsent | null>
++  inspectAnalysisAssets(mode: Mode, task?: Task): Promise<DownloadConsent | null>
+   listModels(filters?: {
+     group?: string
+     collection?: string
+--- a/src/adapters/localRvcEngine.ts
++++ b/src/adapters/localRvcEngine.ts
+@@ -4,6 +4,8 @@
+   voices,
+   importModels,
+   packageVoice,
++  inspectPreparation,
++  inferenceResources,
+ } from '../engine/store'
+ import { defaultMirrors } from '../engine/assets/download'
+ import {
+@@ -52,6 +54,7 @@
+ }
+ export type Request = Task &
+   Tuning & {
++    allowedModelDownloads?: string[]
+     input: Input
+     modelId: string
+     mode?: Mode
+@@ -124,7 +127,7 @@
+   }
+   async function analyzeInputAudio(
+     input: Input,
+-    opts: Task & Tuning & { modelId?: string; mode?: Mode } = {},
++    opts: Task & Tuning & { modelId?: string; mode?: Mode; allowedModelDownloads?: string[] } = {},
+   ) {
+     const emit = events(opts)
+     const result = await run<Health>(
+@@ -133,6 +136,7 @@
+         input: track(input),
+         auto: true,
+         doctor: true,
++        allowedModelDownloads: opts.allowedModelDownloads,
+         mode: Number(opts.mode === 'song' || opts.mode === 'chorus'),
+         voices: await resolve([opts.modelId ?? voices[0].id]),
+         scene: opts.scene,
+@@ -182,8 +186,7 @@
+       if (audition && !range) range = [info.bestStartSec, info.bestEndSec]
+     }
+     const { input, trim, from, until } = excerpt(t, range)
+-    const cues =
+-      mode === 'chorus' ? timeline(segments, from, until, duration) : []
++    const cues = conversionTimeline(mode, segments, from, until, duration)
+     const ids = audition ?? (cues.length ? cues.map((x) => x.id) : [modelId])
+     const roster = await resolve(ids)
+     const bundle = await run<Bundle>(
+@@ -198,6 +201,7 @@
+         automatic: req.automatic !== false,
+         auto: false,
+         schedule: req.schedule ?? 'stream',
++        allowedModelDownloads: req.allowedModelDownloads,
+         audition: !!audition,
+       },
+       emit,
+@@ -256,8 +260,30 @@
+     emit('done')
+     return results
+   }
++  const conversionTimeline = (m: Mode, segments: Segment[], from: number, until: number, duration: number) =>
++    m === 'chorus' ? timeline(segments, from, until, duration) : []
++  const inspectConversionAssets = async (req: Request, mode: Exclude<Mode, 'auto'>, audition?: string[]) => {
++    const t = track(req.input)
++    const duration = t.channels[0].length / t.rate
++    // Same rounded one-second context window as the conversion's excerpt.
++    const start = req.previewRangeSec?.[0] ?? 0, end = req.previewRangeSec?.[1] ?? duration
++    const from = Math.max(0, Math.round(start * t.rate) - t.rate) / t.rate
++    const until = Math.min(t.channels[0].length, Math.round(end * t.rate) + t.rate) / t.rate
++    const cues = conversionTimeline(mode, req.segments ?? [], from, until, duration)
++    const ids = audition ?? (cues.length ? cues.map(c => c.id) : [req.modelId])
++    const roster = await resolve(ids)
++    const { mirror, pins } = setup()
++    return inspectPreparation(inferenceResources(Number(mode !== 'voice'), roster), mirror,
++      { signal: req.signal, pins })
++  }
++  const inspectAnalysisAssets = (mode: Exclude<Mode, 'auto'>, task: Task = {}) => {
++    const { mirror, pins } = setup()
++    return inspectPreparation(inferenceResources(Number(mode !== 'voice'), [], true), mirror, { signal: task.signal, pins })
++  }
+   return {
+     listVoices,
++    inspectConversionAssets,
++    inspectAnalysisAssets,
+     getCollections,
+     setCollection,
+     getHistory,
+@@ -315,7 +341,7 @@
+     computeAutoParameters: async (
+       input: Input,
+       modelId: string,
+-      opts: Task & Tuning & { mode?: Mode } = {},
++      opts: Task & Tuning & { mode?: Mode; allowedModelDownloads?: string[] } = {},
+     ) => (await analyzeInputAudio(input, { ...opts, modelId })).recommendation,
+     convert: async (req: Request) => (await process(req))[0],
+     auditionMultipleVoices: (
+--- a/src/engine/assets/download.ts
++++ b/src/engine/assets/download.ts
+@@ -1,3 +1,5 @@
++import publisherPins from './publisher-pins.json'
++
+ type Resource = {
+   chunks: string[]
+   sha256?: string
+@@ -5,17 +7,32 @@
+   totalSize?: number
+ }
+ type Plan = { key: string; spec: Resource; expected: string; paired: boolean }
++type Catalog = {
++  models?: Array<
++    Resource & { id: string; retrieval?: string; retrievalSha256?: string }
++  >
++  baseModels?: Record<string, Resource & { name: string }>
++}
++export type DownloadDetails = {
++  keys: string[]
++  bytes: number
++  completeSize: boolean
++  paired: boolean
++}
+ type Options = {
+   signal?: AbortSignal
+   timeoutMs?: number
+   parallel?: number
+   pins?: Record<string, string>
++  allowedKeys?: string[]
+ }
+ export type AssetOptions = Options
+ export const official = 'https://sensei916.github.io/'
+ export const rawMirror =
+   'https://raw.githubusercontent.com/sensei916/sensei916.github.io/main/'
+-export const defaultMirrors = [official, rawMirror]
++// Publisher's documented public static distribution, not its protected service.
++export const publicStatic = 'https://postprep-ae6.pages.dev/'
++export const defaultMirrors = [publicStatic, official, rawMirror]
+ const hex = /^[0-9a-f]{64}$/
+ function root(s: string) {
+   const u = new URL(
+@@ -52,10 +69,15 @@
+     stop = () => c.abort(opts.signal?.reason)
+   opts.signal?.throwIfAborted()
+   opts.signal?.addEventListener('abort', stop, { once: true })
+-  const timer = setTimeout(
+-    () => c.abort(new DOMException('TIMEOUT', 'TimeoutError')),
+-    opts.timeoutMs ?? 45000,
+-  )
++  let timer: ReturnType<typeof setTimeout>
++  const arm = () => {
++    clearTimeout(timer)
++    timer = setTimeout(
++      () => c.abort(new DOMException('TIMEOUT', 'TimeoutError')),
++      opts.timeoutMs ?? 45000,
++    )
++  }
++  arm()
+   try {
+     const r = await fetch(new URL(path, base), {
+       signal: c.signal,
+@@ -70,12 +92,14 @@
+     while (true) {
+       const { done, value } = await reader.read()
+       if (done) break
++      // Timeout stalled connections, not active large downloads on mobile.
++      arm()
+       if ((total += value.byteLength) > limit) throw Error('SIZE · ' + path)
+       parts.push(value as Uint8Array<ArrayBuffer>)
+     }
+     return new Blob(parts)
+   } finally {
+-    clearTimeout(timer)
++    clearTimeout(timer!)
+     opts.signal?.removeEventListener('abort', stop)
+     c.abort()
+   }
+@@ -102,12 +126,7 @@
+   keys: string[],
+   manifest: Record<string, Resource>,
+   pins: Record<string, string>,
+-  catalog?: {
+-    models?: Array<
+-      Resource & { id: string; retrieval?: string; retrievalSha256?: string }
+-    >
+-    baseModels?: Record<string, Resource & { name: string }>
+-  },
++  catalog?: Catalog,
+   allowPair = false,
+ ): Plan[] {
+   return keys.map((key) => {
+@@ -123,7 +142,7 @@
+         : undefined)
+     const same =
+       base && JSON.stringify(base.chunks) === JSON.stringify(m?.chunks)
+-    const spec: Resource =
++    const candidate: Resource =
+       key.endsWith('/retrieval.bin') && v?.retrieval
+         ? { chunks: [v.retrieval], sha256: v.retrievalSha256 }
+         : v?.chunks
+@@ -133,7 +152,15 @@
+               ? { ...m, ...base }
+               : base
+             : m
+-    const expected = pins[key] || spec?.sha256 || ''
++    const expected = pins[key] || candidate?.sha256 || ''
++    const measured =
++      (publisherPins.sha256 as Record<string, string>)[key] === expected
++        ? (publisherPins.bytes as Record<string, number>)[key]
++        : undefined
++    const spec =
++      candidate && measured && !candidate.totalSize
++        ? { ...candidate, totalSize: measured }
++        : candidate
+     // Limited to two publisher endpoints for legacy files missing a whole-file digest.
+     const paired =
+       allowPair &&
+@@ -170,54 +197,169 @@
+     return { key, spec, expected, paired }
+   })
+ }
+-export async function download(
++function approvedRoots(urls: string[]) {
++  return [...new Set(urls.filter(Boolean).map((x) => root(x).href))].map(
++    (x) => new URL(x),
++  )
++}
++async function firstOf<T>(
++  roots: URL[],
++  opts: Options,
++  work: (base: URL) => Promise<T>,
++) {
++  let last: unknown
++  for (const b of roots) {
++    opts.signal?.throwIfAborted()
++    try {
++      return await work(b)
++    } catch (e) {
++      last = e
++    }
++  }
++  opts.signal?.throwIfAborted()
++  throw last ?? Error('SOURCE UNAVAILABLE')
++}
++async function downloadPlan(
+   keys: string[],
+   urls: string[],
+   pins: Record<string, string>,
+   opts: Options,
+-  notify: (
+-    fraction: number,
+-    key: string,
+-    loaded: number,
+-    total: number,
+-  ) => void,
+-  save: (key: string, b: Blob, hash: string) => Promise<void>,
+ ) {
+-  const roots = [...new Set(urls.filter(Boolean).map((x) => root(x).href))].map(
+-    (x) => new URL(x),
+-  )
+-  if (!roots.length) throw Error('MISSING · ' + keys.join(', '))
++  const roots = approvedRoots(urls)
++  if (!roots.length) throw Error('LOCAL MODELS MISSING')
++  const publisherSources = roots.every((r) => defaultMirrors.includes(r.href))
+   const trustedPair =
+-    roots.length === 2 &&
+-    defaultMirrors.every((u) => roots.some((r) => r.href === u))
+-  const { plans, first } = await race(roots, opts, async (b, o) => {
+-    const json = async (path: string) =>
+-      JSON.parse(
+-        await (
+-          await get(
+-            b,
+-            path,
+-            { ...o, timeoutMs: opts.timeoutMs ?? 12000 },
+-            4000000,
+-          )
+-        ).text(),
+-      )
+-    const manifest = await json('models/manifest.json')
+-    const catalog = defaultMirrors.includes(b.href)
+-      ? await json('assets/rvc-models.json')
+-      : undefined
++    publisherSources &&
++    [official, rawMirror].every((u) => roots.some((r) => r.href === u))
++  const json = async <T>(b: URL, path: string) =>
++    JSON.parse(
++      await (
++        await get(
++          b,
++          path,
++          { ...opts, timeoutMs: opts.timeoutMs ?? 8000 },
++          4000000,
++        )
++      ).text(),
++    ) as T
++  if (publisherSources) {
++    // The official Pages origin publishes the catalog; the publisher's Raw endpoint
++    // may be the only one serving the manifest. This does not set chunk priority.
++    const [catalog, manifest] = await Promise.all([
++      firstOf(roots, opts, (b) =>
++        json<Catalog>(b, 'assets/rvc-models.json'),
++      ).catch(() => undefined),
++      firstOf(roots, opts, (b) =>
++        json<Record<string, Resource>>(b, 'models/manifest.json'),
++      ).catch(() => undefined),
++    ])
++    opts.signal?.throwIfAborted()
++    if (!catalog && !manifest) throw Error('SOURCE METADATA UNAVAILABLE')
+     return {
+       plans: resolveResources(
+         keys,
+-        manifest,
++        manifest ?? {},
+         { ...opts.pins, ...pins },
+         catalog,
+         trustedPair,
+       ),
+-      first: b,
++      roots,
+     }
+-  })
+-  const mirrors = [first, ...roots.filter((b) => b !== first)]
++  }
++  // Never merge metadata across independent custom hosts.
++  const plans = await firstOf(roots, opts, async (b) =>
++    resolveResources(
++      keys,
++      await json<Record<string, Resource>>(b, 'models/manifest.json'),
++      { ...opts.pins, ...pins },
++    ),
++  )
++  return { plans, roots }
++}
++async function probePart(base: URL, path: string, opts: Options) {
++  safe(path)
++  const signal = AbortSignal.timeout(opts.timeoutMs ?? 4000)
++  try {
++    const r = await fetch(new URL(path, base), {
++      method: 'HEAD',
++      signal: opts.signal ? AbortSignal.any([opts.signal, signal]) : signal,
++      credentials: 'omit',
++      referrerPolicy: 'no-referrer',
++      redirect: 'error',
++    })
++    if (r.status === 404 || r.status === 410) return { available: false }
++    // Some working static hosts disable HEAD. Don't claim they are unavailable.
++    if (!r.ok || r.headers.get('content-type')?.includes('text/html'))
++      return { available: null }
++    const bytes = Number(r.headers.get('content-length'))
++    return {
++      available: true,
++      bytes: Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined,
++    }
++  } catch {
++    opts.signal?.throwIfAborted()
++    return { available: null }
++  }
++}
++export async function inspectDownload(
++  keys: string[],
++  urls: string[],
++  pins: Record<string, string>,
++  opts: Options,
++): Promise<DownloadDetails> {
++  const { plans, roots } = await downloadPlan(keys, urls, pins, opts)
++  const sizes = await Promise.all(
++    plans.map(async ({ spec, paired, key }) => {
++      const endpoints = paired
++        ? roots.filter((r) => r.href === official || r.href === rawMirror)
++        : roots
++      // No model bytes before consent. Probe one representative part per required
++      // resource; verify all parts against the resolved plan after consent.
++      const first = await probePart(endpoints[0], spec.chunks[0], opts)
++      const observed =
++        first.available === true && !paired
++          ? [first]
++          : [
++              first,
++              ...(await Promise.all(
++                endpoints
++                  .slice(1)
++                  .map((b) => probePart(b, spec.chunks[0], opts)),
++              )),
++            ]
++      if (
++        observed.filter((x) => x.available !== false).length < (paired ? 2 : 1)
++      )
++        throw Error('MODEL SOURCE NOT PUBLISHED · ' + key)
++      const size =
++        spec.totalSize ??
++        (spec.chunks.length === 1
++          ? observed.find((x) => x.bytes)?.bytes
++          : undefined)
++      return size ? size * (paired ? 2 : 1) : 0
++    }),
++  )
++  return {
++    keys,
++    bytes: sizes.reduce((sum, n) => sum + n, 0),
++    completeSize: sizes.every((n) => n !== 0),
++    paired: plans.some((x) => x.paired),
++  }
++}
++export async function download(
++  keys: string[],
++  urls: string[],
++  pins: Record<string, string>,
++  opts: Options,
++  notify: (
++    fraction: number,
++    key: string,
++    loaded: number,
++    total: number,
++  ) => void,
++  save: (key: string, b: Blob, hash: string) => Promise<void>,
++) {
++  const { plans, roots: mirrors } = await downloadPlan(keys, urls, pins, opts)
+   const count = plans.reduce((s, p) => s + p.spec.chunks.length, 0)
+   const total = plans.every((p) => p.spec.totalSize)
+     ? plans.reduce((s, p) => s + p.spec.totalSize!, 0)
+@@ -225,6 +367,11 @@
+   let done = 0,
+     loaded = 0
+   for (const { key, spec, expected, paired } of plans) {
++    // Preserve the pre-existing two-origin legacy policy. The documented new
++    // static origin is first for pinned assets, never a shortcut for unpinned ones.
++    const endpoints = paired
++      ? mirrors.filter((r) => r.href === official || r.href === rawMirror)
++      : mirrors
+     const mark = done,
+       bytes = loaded
+     for (let round = 0; ; round++) {
+@@ -243,24 +390,25 @@
+           let last: unknown
+           for (
+             let attempt = 0;
+-            attempt < Math.max(2, mirrors.length);
++            attempt < Math.max(2, endpoints.length);
+             attempt++
+           ) {
+             signal.throwIfAborted()
+             try {
++              const base = endpoints[(round + attempt) % endpoints.length]
+               const b = await get(
+-                mirrors[(round + attempt) % mirrors.length],
++                base,
+                 path,
+                 { ...opts, signal },
+                 Math.min(spec.totalSize ?? 650000000, 650000000),
+               )
+               if (paired) {
+                 // Both independently fetched copies must match before the part enters the assembly.
+-                const other = await get(
+-                  mirrors[(round + attempt + 1) % 2],
+-                  path,
++                const peers = endpoints.filter((m) => m !== base)
++                const other = await firstOf(
++                  peers,
+                   { ...opts, signal },
+-                  b.size,
++                  (peer) => get(peer, path, { ...opts, signal }, b.size),
+                 )
+                 if (
+                   b.size !== other.size ||
+@@ -314,7 +462,7 @@
+         opts.signal?.throwIfAborted()
+         if (
+           paired ||
+-          round + 1 >= mirrors.length ||
++          round + 1 >= endpoints.length ||
+           !/(SHA-256|SIZE)/.test(String(e))
+         )
+           throw e
+--- a/src/engine/store.ts
++++ b/src/engine/store.ts
+@@ -1,5 +1,6 @@
+-import { download, sha, type AssetOptions } from './assets/download'
++import { download, inspectDownload, sha, type AssetOptions } from './assets/download'
+ import { validateSignature } from './assets/signature'
++import publisherPins from './assets/publisher-pins.json'
+ export { sha }
+ import { openDB } from 'idb'
+ import { zipSync, unzipSync, strFromU8, strToU8 } from 'fflate'
+@@ -67,7 +68,10 @@
+     kim,
+     'hubert-v1.onnx',
+   ]
++// Point-in-time hashes measured from exact publisher-hosted artifacts.
++// Published catalog pins below take precedence. This file contains no weights.
+ const pinned: Record<string, string> = {
++  ...publisherPins.sha256,
+   [kim]: 'ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b',
+   'hubert-v1.onnx':
+     '8f320084df3fa23ee3ddf1cef48248764ed3ad16fbefb25762c9cfd3d4a685b3',
+@@ -77,8 +81,8 @@
+ export const modelKey = (v: Voice) => v.id + '.onnx',
+   bookKey = (v: Voice) => v.id + '/retrieval.bin'
+ for (const v of voices) {
+-  pinned[modelKey(v)] = v.hash
+-  pinned[bookKey(v)] = v.retrieval
++  if (v.hash) pinned[modelKey(v)] = v.hash
++  if (v.retrieval) pinned[bookKey(v)] = v.retrieval
+ }
+ const db = () =>
+   openDB('vela-studio-preview-models', 1, {
+@@ -149,38 +153,59 @@
+   bytesLoaded?: number,
+   bytesTotal?: number,
+ ) => void
++export function inferenceResources(mode: number, roster: Voice[], analysis = false) {
++  return [...new Set([
++    rm, ...(mode ? [kim] : []),
++    ...(analysis ? [] : roster.flatMap(v => [v.encoder, modelKey(v), bookKey(v)])),
++  ])]
++}
++async function missing(keys: string[], opts: AssetOptions) {
++  opts.signal?.throwIfAborted()
++  const d = await db()
++  return (await Promise.all([...new Set(keys)].map(async key => {
++    if (opts.pins?.[key] && pinned[key] && opts.pins[key] !== pinned[key])
++      throw Error('SHA-256 · ' + key)
++    const [detail, blob] = await Promise.all([d.get('details', key), d.get('files', key)])
++    const pin = opts.pins?.[key] || pinned[key]
++    return detail && blob instanceof Blob && blob.size === detail.size &&
++      (!pin || detail.hash === pin) ? null : key
++  }))).filter((k): k is string => k !== null)
++}
++const trustedPins = () => Object.fromEntries(Object.entries(pinned).filter(([, v]) => !!v))
++export async function inspectPreparation(keys: string[], urls: string[], opts: AssetOptions = {}) {
++  const needed = await missing(keys, opts)
++  opts.signal?.throwIfAborted()
++  if (!needed.length) return null
++  return inspectDownload(needed, urls, trustedPins(), opts)
++}
+ export async function prepare(
+   keys: string[],
+   mirror: string | string[],
+   progress: Progress,
+   opts: AssetOptions = {},
+ ) {
+-  opts.signal?.throwIfAborted()
+-  const infos = (await cacheInfo()).items
+-  for (const key of keys)
+-    if (opts.pins?.[key] && pinned[key] && opts.pins[key] !== pinned[key])
+-      throw Error('SHA-256 · ' + key)
+-  const needed = [...new Set(keys)].filter(
+-    (k) =>
+-      !infos.some(
+-        (v) => v.key === k && (!opts.pins?.[k] || v.hash === opts.pins[k]),
+-      ),
+-  )
++  const needed = await missing(keys, opts)
++  if (opts.allowedKeys && needed.some(k => !opts.allowedKeys?.includes(k)))
++    throw Error('MODEL DOWNLOAD NOT APPROVED')
+   if (!needed.length) {
+-    progress('load', 1)
++    progress('cached', 1)
+     return
+   }
+-  const trusted = Object.fromEntries(
+-    Object.entries(pinned).filter(([, v]) => !!v),
+-  )
+-  await download(
+-    needed,
+-    typeof mirror === 'string' ? [mirror] : mirror,
+-    trusted,
+-    opts,
+-    (p, k, n, t) => progress('load', p, k, n, t),
+-    (k, b, h) => save(k, b, h, opts.signal),
+-  )
++  try {
++    await download(
++      needed,
++      typeof mirror === 'string' ? [mirror] : mirror,
++      trustedPins(),
++      opts,
++      (p, k, n, t) => progress('load', p, k, n, t),
++      (k, b, h) => save(k, b, h, opts.signal),
++    )
++  } catch (e) {
++    opts.signal?.throwIfAborted()
++    if (/HTTP|FETCH|fetch|TIMEOUT|Timeout|SOURCE .*UNAVAILABLE/.test(String(e)))
++      throw Error('MODEL FETCH FAILED · ' + String(e))
++    throw e
++  }
+ }
+ export async function importModels(
+   files: File[],
+--- a/src/engine/infer.ts
++++ b/src/engine/infer.ts
+@@ -1,3 +1,4 @@
++import { aronaContextModel } from './assets/arona-attention'
+ import { unpack } from './packed'
+ import { parameters, inspect, advice, type Scene } from './analysis/doctor'
+ import * as ort from 'onnxruntime-web'
+@@ -26,6 +27,7 @@
+ import { separate } from './mdx'
+ import {
+   prepare,
++  inferenceResources,
+   modelKey,
+   bookKey,
+   local,
+@@ -70,11 +72,12 @@
+   report: Progress,
+   work: (s: Net) => Promise<T>,
+ ) {
+-  const bytes = await local(key)
++  const original = await local(key)
++  const bytes = key === 'arona.onnx' ? await aronaContextModel(original) : new Uint8Array(original)
+   for (const provider of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
+     let s: Net | undefined
+     try {
+-      s = await ort.InferenceSession.create(new Uint8Array(bytes), {
++      s = await ort.InferenceSession.create(bytes, {
+         executionProviders: [provider],
+         graphOptimizationLevel: 'all',
+       })
+@@ -288,6 +291,7 @@
+   controls: Controls
+   mirror: string | string[]
+   pins?: Record<string, string>
++  allowedModelDownloads?: string[]
+   scene?: Scene
+   overrides?: Partial<Controls>
+   automatic?: boolean
+@@ -305,16 +309,10 @@
+     ? Math.min(navigator.hardwareConcurrency || 1, 4)
+     : 1
+   await prepare(
+-    [
+-      rm,
+-      ...(mode ? [kim] : []),
+-      ...(j.auto
+-        ? []
+-        : voices.flatMap((v) => [v.encoder, modelKey(v), bookKey(v)])),
+-    ],
++    inferenceResources(mode, voices, j.auto),
+     mirror,
+     report,
+-    { pins: j.pins },
++    { pins: j.pins, allowedKeys: j.allowedModelDownloads },
+   )
+   const duration = input.channels[0].length / input.rate
+   let vocal = mono(input),
+--- a/src/engine/pitch.ts
++++ b/src/engine/pitch.ts
+@@ -187,11 +187,14 @@
+   return { f0: check(f0), conf }
+ }
+ export function codebook(raw: ArrayBuffer) {
++  if (raw.byteLength < 16) throw Error('PPRI')
+   const v = new DataView(raw),
+     n = v.getUint32(8, true),
+     d = v.getUint32(12, true)
+   if (
+-    v.getUint32(0) !== 0x50505249 ||
++    // Publisher writes ASCII PPRI. Older Vela exports wrote the integer in
++    // little endian. Both spellings have the same versioned binary payload.
++    (v.getUint32(0, false) !== 0x50505249 && v.getUint32(0, true) !== 0x50505249) ||
+     v.getUint32(4, true) !== 1 ||
+     n < 1 ||
+     n > 1024 ||
+--- a/src/engine/runtime/worker.ts
++++ b/src/engine/runtime/worker.ts
+@@ -14,6 +14,7 @@
+ }
+ const labels: Record<string, [number, number, string, string]> = {
+   load: [0, 25, '正在准备模型', 'Preparing models'],
++  cached: [0, 25, '正在从本地缓存加载模型', 'Loading verified cached models'],
+   backend: [0, 0, '正在启动推理引擎', 'Starting inference'],
+   uvr: [25, 45, '正在分离人声和伴奏', 'Separating vocals'],
+   pitch: [45, 55, '正在分析音高', 'Tracking pitch'],
+--- a/src/i18n/index.ts
++++ b/src/i18n/index.ts
+@@ -32,6 +32,20 @@
+       'No three-second clip. Add one in Models or switch to Demo tones.',
+     )
+   if (/Abort|CANCEL/.test(m)) return t('已取消', 'Cancelled')
++  if (/MODEL SOURCE NOT PUBLISHED/.test(m))
++    return t(
++      '现有发布地址缺少这个声线或所需模型文件。你的音频还在；等发布者提供资源后可重试，或导入有权使用的兼容模型。',
++      'A required model file is missing from the publisher’s configured addresses. Your audio is still loaded. Retry when the files are published, or import compatible models you may use.',
++    )
++  if (/LOCAL MODELS MISSING/.test(m))
++    return t(
++      '仅本地模式缺少所需模型，未向镜像发出请求。请导入有权使用的兼容模型，或在设置中允许下载。',
++      'Local-only mode is missing a model. No mirror was contacted. Import compatible models you may use, or enable downloads in Settings.',
++    )
++  if (/MODEL DOWNLOAD NOT APPROVED/.test(m))
++    return t('所需模型已变化，请重新确认。', 'The model requirements changed. Please confirm again.')
++  if (/SOURCE (METADATA )?UNAVAILABLE/.test(m))
++    return t('暂时连不上模型来源。你的音频还在，稍后可直接重试。', 'The model source cannot be reached. Your audio is still loaded; try again later.')
+   if (/SHA|DIGEST|MIRROR|PATH|URL/.test(m))
+     return t(
+       '资源校验未通过，请检查可信镜像或导入本地文件。',
+@@ -44,8 +58,8 @@
+     )
+   if (/FETCH|HTTP|MISSING|fetch|TIMEOUT|Timeout/.test(m))
+     return t(
+-      '声线资源暂不可用，请在模型设置检查镜像，或改用演示模式。',
+-      'Resources unavailable. Check the mirror in Models or use Demo mode.',
++      '暂时取不到声线资源，已下载并校验的完整文件会保留。你可以重试或检查模型来源。',
++      'Voice files could not be fetched. Verified complete files are kept. Retry or check the model source.',
+     )
+   if (/Quota/.test(m))
+     return t(
+--- a/tests/engine.test.ts
++++ b/tests/engine.test.ts
+@@ -331,3 +331,78 @@
+     Reflect.deleteProperty(globalThis, 'location')
+   }
+ })
++
++test('model preflight does metadata/HEAD only and static bytes prefer the documented direct publisher', async () => {
++  const { defaultMirrors, inspectDownload, publicStatic } = await import('../src/engine/assets/download')
++  const old = globalThis.fetch
++  Object.defineProperty(globalThis, 'location', {
++    value: new URL('https://studio.example/'), configurable: true,
++  })
++  const key = 'fixture.onnx'
++  const bytes = Uint8Array.of(14, 21, 5)
++  const expected = await sha(bytes.buffer)
++  const spec = { chunks: ['models/fixture.bin'], totalSize: bytes.length, sha256: expected }
++  let present = true
++  const calls: Array<{ url: string; method: string }> = []
++  globalThis.fetch = async (s, req) => {
++    const url = String(s), method = req?.method || 'GET'
++    calls.push({ url, method })
++    assert.equal(req?.credentials, 'omit')
++    assert.equal(req?.body, undefined)
++    if (url.endsWith('rvc-models.json')) return Response.json({})
++    if (url.endsWith('manifest.json')) return url.startsWith('https://raw.githubusercontent.com/') ?
++      Response.json({ [key]: spec }) : new Response(null, { status: 404 })
++    if (!present || url.startsWith(publicStatic)) return new Response(null, { status: 404 })
++    return new Response(method === 'HEAD' ? null : bytes, {
++      headers: { 'content-length': String(bytes.length), 'content-type': 'application/octet-stream' },
++    })
++  }
++  try {
++    const detail = await inspectDownload([key], defaultMirrors, {}, {})
++    assert.deepEqual(detail, { keys: [key], bytes: 3, completeSize: true, paired: false })
++    assert.ok(calls.some(c => c.method === 'HEAD' && c.url === publicStatic + 'models/fixture.bin'))
++    assert.ok(!calls.some(c => c.method === 'GET' && c.url.endsWith('.bin')))
++    let accepted = 0
++    calls.length = 0
++    await download([key], defaultMirrors, {}, {}, () => {}, async (_, blob, hash) => {
++      assert.equal(hash, expected)
++      assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes)
++      accepted++
++    })
++    assert.equal(accepted, 1)
++    const requested = calls.filter(c => c.method === 'GET' && c.url.endsWith('.bin'))
++    assert.equal(requested[0].url, publicStatic + 'models/fixture.bin')
++    assert.equal(requested.length, 2)
++    present = false
++    await assert.rejects(inspectDownload([key], defaultMirrors, {}, {}), /MODEL SOURCE NOT PUBLISHED/)
++  } finally {
++    globalThis.fetch = old
++    Reflect.deleteProperty(globalThis, 'location')
++  }
++})
++
++test('reads canonical ASCII PPRI and legacy on-disk headers without bypassing validation', async () => {
++  const { codebook } = await import('../src/engine/pitch')
++  const data = new ArrayBuffer(16 + 256 * 4)
++  const h = new DataView(data)
++  new Uint8Array(data).set(new TextEncoder().encode('PPRI'))
++  h.setUint32(4, 1, true)
++  h.setUint32(8, 1, true)
++  h.setUint32(12, 256, true)
++  h.setFloat32(16, 0.123, true)
++  const canonical = codebook(data)
++  h.setUint32(0, 0x50505249, true)
++  const legacy = codebook(data)
++  assert.deepEqual(legacy, canonical)
++  h.setFloat32(16, NaN, true)
++  assert.throws(() => codebook(data))
++  assert.throws(() => codebook(new ArrayBuffer(2)), /PPRI/)
++})
++
++test('the Arona shape adapter leaves other model bytes untouched', async () => {
++  const { aronaContextModel } = await import('../src/engine/assets/arona-attention')
++  const original = Uint8Array.of(12, 19, 51, 72)
++  const out = await aronaContextModel(original.buffer)
++  assert.equal(out.buffer, original.buffer)
++  assert.deepEqual(out, original)
++})
+--- /dev/null
++++ b/src/engine/assets/publisher-pins.json
+@@ -0,0 +1,71 @@
++{
++  "source": "https://postprep-ae6.pages.dev/",
++  "publisherCatalog": "https://github.com/sensei916/sensei916.github.io/tree/1a9b56fd",
++  "verifiedOn": "2026-12-20",
++  "sha256": {
++    "arisu/retrieval.bin": "670d2af735f322eb2486667be22cc95449ba198e1f648d28d5f6f514574f8cb7",
++    "arona/retrieval.bin": "95e539dd2f04a0bc104a7d2a5c71c4308a118fe04d8fa66727fc80a183133561",
++    "aru/retrieval.bin": "a5c2f9357a2e22055ee9fb993e09e4047e14dc83b65ce354621aa847bbeaf8f6",
++    "asuna/retrieval.bin": "c7e05fd6a587cfbba14e1dd41dfa20090bc026af3fbf5b81312e0b7b17904c42",
++    "ayane/retrieval.bin": "2af20bc5620cb199801640eb580526b2ae27bdfb57f6f37d681bf0f0ceb2068c",
++    "geto/retrieval.bin": "08cd62094c130db76887406a216f5e14b5d06aae4fc1d5af1a93f2edd114d362",
++    "gojo/retrieval.bin": "d48d3b6d9d2a5568336ba252aff7e68a517f83546b60a8195aa2d769990919a0",
++    "hina/retrieval.bin": "1ac879d1b1040adffd2f17bccc98a468b1dd7f97f411feebb061093da9c25aab",
++    "hubert.onnx": "83eaa1cc509c7eb4d953ac681e0efaabd8ca65a2f8b31ec16859ebd225dd5494",
++    "kayoko/retrieval.bin": "51a1370be7c2a2f4bdc5034fe68c94035ef86ceabfe1f1ddb5729f5631e6c59f",
++    "key/retrieval.bin": "d2f004d4924df85c69eb39d89a603d00a18b05a2670b1a065a61854908467842",
++    "kirara/retrieval.bin": "7fcc06307b812e0962db805b25fa08933753e2540acc3b92827c7aa82e7ca422",
++    "koharu/retrieval.bin": "39db33ab64ed7d96afea77d9493205c55de4363f96f2cda4c27f083e4df6774f",
++    "koyuki/retrieval.bin": "d8031aa795bc7bbc3d21f8e8336150d62a7545a3458f2b679ab5e3f62920da7c",
++    "maki/retrieval.bin": "cc1a752f738d3ab3fed21d30dbb1d3b03db751725878e1cdba861c7cfdb27946",
++    "megumi/retrieval.bin": "32be93861716628fe4d37c5d272e391ace45e91bae4d6f27e42443174f2dcfef",
++    "midori/retrieval.bin": "839be7a5380b7876fa15b517d3ce367cc872452c3388339eabc743ded4dc3eeb",
++    "mika/retrieval.bin": "2da18bd76d9c0510b33cd6b2b2c2091adbbc6f2fde18c7534c0592f281d72f3a",
++    "momoi/retrieval.bin": "e379421a263c8478b3e0e4aac11f20f5cb1bfc0d99e9284b709333bdf465bec3",
++    "noa/retrieval.bin": "be034164ea98ec00452bfb1df4be1ee469768ad526223ff8e650ba67f2a24f1b",
++    "nonomi/retrieval.bin": "6fef7bac46d69f35ac6d2d14fdbb2a6001f88fd08f274da136a0565be14a17a6",
++    "reisa/retrieval.bin": "40589a4de48e2481a602244abad471f2226d13b8de3ad57698d4a9e581b31d55",
++    "rmvpe.onnx": "5370e71ac80af8b4b7c793d27efd51fd8bf962de3a7ede0766dac0befa3660fd",
++    "seia/retrieval.bin": "0e1e416084ec4f4c9e0f589d3da6ef7ec92d9be1abc291cda44d47bf2367566e",
++    "serika/retrieval.bin": "94aff8868bf36a2ab992bea99fa9172d68731e2e7f2b51a7faff0327daf4b868",
++    "shiroko/retrieval.bin": "9db61856b96172ccedd729579c094dcc45912f7ae8a9cf8bc716cff7183549a8",
++    "sukuna/retrieval.bin": "f951fccfab0207c0a72342652c7a37fc01706c08208331bcc4feb02605029d7e",
++    "toji/retrieval.bin": "479ff269a3951a3e8e35b9eb06b6b585fc01853463821cef460efb95598d28c2",
++    "toki/retrieval.bin": "4ee852c1403c632a4c3ff5c71b4e947176e31158c9bd56dfc4f66b7a30091bfd",
++    "yuuka/retrieval.bin": "835fd38706dd5fca2f84d9b4872e3340e39bcc8988196654e3867f90b9b450f3",
++    "yuzu/retrieval.bin": "958b3c38587a41e8b9a5d0356d75329f56094b0ac6d5b32ca0e2b5649f0c1067"
++  },
++  "bytes": {
++    "arisu/retrieval.bin": 589840,
++    "arona/retrieval.bin": 589840,
++    "aru/retrieval.bin": 589840,
++    "asuna/retrieval.bin": 589840,
++    "ayane/retrieval.bin": 589840,
++    "geto/retrieval.bin": 52240,
++    "gojo/retrieval.bin": 61456,
++    "hina/retrieval.bin": 589840,
++    "hubert.onnx": 377840312,
++    "kayoko/retrieval.bin": 589840,
++    "key/retrieval.bin": 589840,
++    "kirara/retrieval.bin": 589840,
++    "koharu/retrieval.bin": 589840,
++    "koyuki/retrieval.bin": 589840,
++    "maki/retrieval.bin": 177168,
++    "megumi/retrieval.bin": 107536,
++    "midori/retrieval.bin": 589840,
++    "mika/retrieval.bin": 187408,
++    "momoi/retrieval.bin": 589840,
++    "noa/retrieval.bin": 589840,
++    "nonomi/retrieval.bin": 589840,
++    "reisa/retrieval.bin": 341008,
++    "rmvpe.onnx": 361688443,
++    "seia/retrieval.bin": 589840,
++    "serika/retrieval.bin": 199696,
++    "shiroko/retrieval.bin": 589840,
++    "sukuna/retrieval.bin": 147472,
++    "toji/retrieval.bin": 156688,
++    "toki/retrieval.bin": 589840,
++    "yuuka/retrieval.bin": 589840,
++    "yuzu/retrieval.bin": 589840
++  }
++}
+--- /dev/null
++++ b/src/engine/assets/arona-attention.ts
+@@ -0,0 +1,241 @@
++// Restore dynamic relative-attention padding/reshaping in the exact Arona export.
++// Its tracing froze shape values for n=100. Read canonical formulas in VITS:
++// https://github.com/jaywalnut310/vits/blob/main/attentions.py#L195-L222
++// This is an in-memory graph adapter. The cached bytes, all 457 learned
++// initializers, inputs, context/windowing, audio rate and output are untouched.
++const revision =
++  'bf9a5293f3178734e40c5f9a5d9c1933434f7f9aff353c63bb277288fdc56e0e'
++const fail = () => {
++  throw Error('ARONA EXPORT GRAPH')
++}
++const encoder = new TextEncoder()
++const decoder = new TextDecoder()
++type Bytes = Uint8Array<ArrayBuffer>
++type Field = {
++  id: number
++  wire: number
++  from: number
++  end: number
++  value: Bytes
++}
++
++function* fields(b: Bytes): Generator<Field> {
++  let i = 0
++  const read = () => {
++    let n = 0,
++      m = 1
++    while (i < b.length && m <= 2 ** 49) {
++      const c = b[i++]
++      n += (c & 127) * m
++      if (c < 128 && Number.isSafeInteger(n)) return n
++      m *= 128
++    }
++    return fail()
++  }
++  while (i < b.length) {
++    const from = i,
++      tag = read(),
++      wire = tag % 8,
++      id = Math.floor(tag / 8)
++    if (!id) fail()
++    if (wire === 0) {
++      let more = true
++      for (let n = 0; n < 10 && more; n++) {
++        if (i >= b.length) fail()
++        more = !!(b[i++] & 128)
++      }
++      if (more) fail()
++      yield { id, wire, from, end: i, value: b.subarray(i, i) }
++      continue
++    }
++    const size = wire === 2 ? read() : wire === 1 ? 8 : wire === 5 ? 4 : fail()
++    if (size > b.length - i) fail()
++    const value = b.subarray(i, i + size)
++    i += size
++    yield { id, wire, from, end: i, value }
++  }
++}
++function varint(n: number) {
++  const out: number[] = []
++  while (n >= 128) {
++    out.push((n % 128) | 128)
++    n = Math.floor(n / 128)
++  }
++  out.push(n)
++  return Uint8Array.from(out)
++}
++function cat(parts: Bytes[]) {
++  const out = new Uint8Array(parts.reduce((n, b) => n + b.length, 0))
++  let i = 0
++  for (const part of parts) {
++    out.set(part, i)
++    i += part.length
++  }
++  return out
++}
++const str = (s: string) => encoder.encode(s)
++const sized = (id: number, b: Bytes) => [
++  varint(id * 8 + 2),
++  varint(b.length),
++  b,
++]
++const scalar = (id: number, n: number) => [varint(id * 8), varint(n)]
++const sfield = (id: number, s: string) => sized(id, str(s))
++const prefix = 'vela_arona_relpos_v1_'
++const name = (s: string) => prefix + s
++function node(
++  op: string,
++  input: string[],
++  id: string,
++  attributes: Bytes[] = [],
++) {
++  return cat([
++    ...input.flatMap((x) => sfield(1, x)),
++    ...sfield(2, name(id)),
++    ...sfield(3, name(id)),
++    ...sfield(4, op),
++    ...attributes.flatMap((a) => sized(5, a)),
++  ])
++}
++function vector(id: string, arr: number[]) {
++  const data = new Uint8Array(arr.length * 8),
++    view = new DataView(data.buffer)
++  arr.forEach((v, i) => view.setBigInt64(i * 8, BigInt(v), true))
++  const tensor = cat([
++    ...scalar(1, arr.length),
++    ...scalar(2, 7),
++    ...sized(9, data),
++  ])
++  return node('Constant', [], id, [
++    cat([...sfield(1, 'value'), ...sized(5, tensor), ...scalar(20, 4)]),
++  ])
++}
++function graphPrefix() {
++  const axis = cat([...sfield(1, 'axis'), ...scalar(3, 0), ...scalar(20, 2)])
++  const concat = (ids: string[], out: string) =>
++    node('Concat', ids.map(name), out, [axis])
++  return [
++    vector('axis_one', [1]),
++    vector('zero_2', [0, 0]),
++    vector('zero_3', [0, 0, 0]),
++    vector('zero_5', [0, 0, 0, 0, 0]),
++    vector('zero_7', [0, 0, 0, 0, 0, 0, 0]),
++    vector('two', [2]),
++    vector('flatten', [0, 0, -1]),
++    node('Shape', ['phone'], 'phone_shape'),
++    node('Gather', [name('phone_shape'), name('axis_one')], 'length'),
++    node('Sub', [name('length'), name('axis_one')], 'length_minus_one'),
++    node('Mul', [name('length'), name('two')], 'double_length'),
++    concat(['zero_2', 'length', 'double_length'], 'reverse_shape'),
++    concat(['zero_5', 'length_minus_one'], 'flat_right'),
++    concat(['zero_7', 'length_minus_one'], 'square_right'),
++    concat(['zero_2', 'length', 'zero_3'], 'flat_left'),
++  ].flatMap((n) => sized(1, n))
++}
++const relativeOps = {
++  Pad_2: {
++    op: 'Pad',
++    suffix: 'flat_right',
++    input: 'Cast_5_output_0',
++    data: 'Reshape_7_output_0',
++  },
++  Pad_3: {
++    op: 'Pad',
++    suffix: 'square_right',
++    input: 'Cast_8_output_0',
++    data: 'Softmax_output_0',
++  },
++  Pad_4: {
++    op: 'Pad',
++    suffix: 'flat_left',
++    input: 'Cast_10_output_0',
++    data: 'Reshape_13_output_0',
++  },
++  Reshape_13: {
++    op: 'Reshape',
++    suffix: 'flatten',
++    input: 'Concat_13_output_0',
++    data: 'Pad_3_output_0',
++  },
++  Reshape_16: {
++    op: 'Reshape',
++    suffix: 'reverse_shape',
++    input: 'Concat_17_output_0',
++    data: 'Pad_4_output_0',
++  },
++} as const
++function adaptGraph(graph: Bytes) {
++  const changed = new Set<string>()
++  const parts = graphPrefix()
++  for (const field of fields(graph)) {
++    if (field.id !== 1) {
++      parts.push(graph.subarray(field.from, field.end))
++      continue
++    }
++    if (field.wire !== 2) fail()
++    const n = Array.from(fields(field.value))
++    const read = (id: number) =>
++      decoder.decode(n.find((f) => f.id === id)?.value)
++    if (read(3).startsWith(prefix)) fail()
++    const m =
++      /^\/enc_p\/encoder\/attn_layers\.([0-5])\/(Pad_[234]|Reshape_13|Reshape_16)$/.exec(
++        read(3),
++      )
++    if (!m) {
++      parts.push(graph.subarray(field.from, field.end))
++      continue
++    }
++    const base = '/enc_p/encoder/attn_layers.' + m[1] + '/'
++    const details = relativeOps[m[2] as keyof typeof relativeOps]
++    const inputs = n.filter((f) => f.id === 1)
++    const key = m[1] + ':' + m[2]
++    if (
++      changed.has(key) ||
++      read(4) !== details.op ||
++      decoder.decode(inputs[1]?.value) !== base + details.input ||
++      decoder.decode(inputs[0]?.value) !== base + details.data
++    )
++      fail()
++    changed.add(key)
++    const replacement = cat(
++      n.flatMap((f) =>
++        f === inputs[1]
++          ? sfield(1, name(details.suffix))
++          : [field.value.subarray(f.from, f.end)],
++      ),
++    )
++    parts.push(...sized(1, replacement))
++  }
++  if (changed.size !== 30) fail()
++  return parts
++}
++export async function aronaContextModel(
++  original: ArrayBuffer,
++): Promise<Uint8Array<ArrayBuffer>> {
++  const data = new Uint8Array(original)
++  // Exact asset only. No modification to a different revision or to local models.
++  if (data.byteLength !== 110813665) return data
++  const digest = Array.from(
++    new Uint8Array(await crypto.subtle.digest('SHA-256', original)),
++    (x) => x.toString(16).padStart(2, '0'),
++  ).join('')
++  if (digest !== revision) return data
++  const parts: Bytes[] = []
++  let found = false
++  for (const f of fields(data)) {
++    if (f.id !== 7) {
++      parts.push(data.subarray(f.from, f.end))
++      continue
++    }
++    if (f.wire !== 2 || found) fail()
++    found = true
++    const graph = adaptGraph(f.value)
++    parts.push(
++      varint(7 * 8 + 2),
++      varint(graph.reduce((n, b) => n + b.length, 0)),
++      ...graph,
++    )
++  }
++  if (!found) fail()
++  return cat(parts)
++}
+--- /dev/null
++++ b/docs/beginner-downloads.md
+@@ -0,0 +1,24 @@
++# 首次变声如何准备本地模型
++
++首次打开仍默认本地 RVC；已有引擎选择及 `?rvc` / `?demo` 不变。导入音频、选声线、点击变声后，先检查当前操作需要的缓存和资源。对缺少的模型只看静态清单和 HEAD 响应，不取权重；在确认页显示已知大小、说明音频只在本机处理。确认后校验并写入缓存，自动继续原先选定的操作，而不是启动一个独立任务。快速试听、对比、合唱和调音按各自使用的实际资源准备；音频、预设、采样率、算法和输出格式均不改变。取消或错误不会丢掉输入，已完成且通过校验的文件可复用。
++
++默认从发布者文档指定的[公开静态地址](https://postprep-ae6.pages.dev/)按直连优先下载；已知的发布者 Pages 和 GitHub Raw 地址可作为同一文件的后备。只读静态 catalog、manifest 和模型文件，不请求保护型服务，不发送音频或凭据。自定义镜像仍要求 HTTPS 或同源，并以同源清单校验；“仅用本地文件”不发模型网络请求。浏览器原生格式支持、存储空间和内存仍影响运行。
++
++## 校验与范围
++
++- 发布者清单已有的固定整包和分块 SHA-256 继续优先验证。我们的固定摘要禁止未经确认的权重变更；不使用效果演示、另一套权重或降低精度替代真 RVC。
++- 对没有发布摘要的旧文件，`publisher-pins.json` 只记录在同一公开静态来源验证过的精确字节长度与 SHA-256。这些是本项目留存的时间点摘要，不是发行方签名。其余未验证文件不走单源信任捷径。代码不含模型、索引、样片或用户音频。
++- 兼容发布者的 ASCII `PPRI` 文件头及先前使用反向标记的 Vela 本地导入；仍验证版本、尺寸、特征维度、文件长度和有限数值。没有改检索算法。
++- 公开可访问不等于模型或角色已授权。目录中的来源和许可元数据保留；只在用户确认有权后下载并使用。发布地址仍缺文件时，保留输入并报告缺失，不自动改成演示。
++
++## 可用性核对（2026-12-20）
++
++核对了 61 个既有目录项的原修订版，32 个检索码本已有发布者摘要；其余 29 个从公开静态地址取得，以标准 PPRI 的维度、长度和有限值校验后记录本地摘要。当日所核对的静态分块中，58 项完整。月雪宫子、浅黄睦月、调月莉音仍有原 ONNX 分块 404；首个分块即缺失，因此在提示下载前报告。未替换这三个模型。 
++
++## 阿罗娜已知导出修正
++
++当前固定 SHA-256 的 Arona 发布版把相对注意力的部分 reshape/pad 参数冻结在训练导出样例的 100 帧。浏览器只在校验到这个确切文件时，在内存里恢复上游 VITS 中依赖实际帧数的整形和零填充。不修改缓存文件，不修改任何训练参数，也不切短输入或上下文。导入文件与其他内置声线不会套用这项适配。不能由此推断其他声线有相同的运行时兼容性。
++
++## 后续兼容性抽检
++
++文件可下载、摘要匹配、ONNX 能开启会话并非同一层验证。不要把 HEAD 200 或模型缓存标记当作转换成功。后续每类先抽一份有权使用且已完整发布的原始构建：RVC v1（256 维 HuBERT/PPRI）、RVC v2（768 维，包括明确输入的激励信号），分别覆盖目录中已有 32/40/48 kHz 的一个可用组合。在 Chromium 中用同一组有声、静音和跨窗合成音频，验证原长度、上下文、原生采样率、F0/音高设置、边界连续性及 Float32 WAV；记录 GPU/WASM 的差异。任何固定长度缺陷都单独由精确摘要和原始算法验证，不复用阿罗娜的专属修正，不以其他模型代替。
