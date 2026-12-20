@@ -1,0 +1,200 @@
+--- a/src/components/glass/index.tsx
++++ b/src/components/glass/index.tsx
+@@ -6,28 +6,70 @@
+   type ButtonHTMLAttributes,
+   type ReactNode,
+ } from 'react'
+-import { GlassLayer, GlassStyles } from '../liquid-glass/glass-layer'
++import { GlassLayer, GlassStyles, type GlassOptics } from '../liquid-glass/glass-layer'
+ import { GlassLens } from '../liquid-glass/glass-lens'
+-import { GlassCard } from '../liquid-glass/glass-card'
+ import { GlassActionButton } from '../liquid-glass/glass-action-button'
+ import { GlassSlideToConfirm } from '../liquid-glass/glass-slide-to-confirm'
+ import { X } from 'lucide-react'
+ import { useT } from '../../i18n'
+ export { GlassStyles, GlassSlideToConfirm, GlassActionButton }
+ export const Power = createContext(true)
++
++// Keep depth at the bevel, not across the face. Reflection is the shader's
++// broad darkening pass; mirror is the directional backdrop reflection.
++const POLISHED: GlassOptics = {
++  bevel: 0.58,
++  inner: 0.09,
++  reflection: 0.055,
++  caustic: 0.14,
++  rim: 0.82,
++  rimWidth: 0.78,
++  fresnel: 0.92,
++  shadow: 0.12,
++  shadowSoftness: 0.55,
++  shadowOffset: 0.35,
++}
++const CLEAR: GlassOptics = {
++  ...POLISHED,
++  clearBlur: 0,
++  clearBlurEdge: 0.25,
++  bendMode: 'bezel',
++  bendDepth: 0.26,
++  refraction: 0.96,
++  dispersion: 0.035,
++  saturation: 1.06,
++  rimShine: 0.35,
++  mirror: 0.73,
++  borderColor: '#2d6597',
++  borderAlpha: 0.23,
++  borderWidth: 0.85,
++  dark: { tint: 0.11, tintColor: '#1f3654', borderColor: '#c8e4ff', borderAlpha: 0.32 },
++}
++const CAPSULE: GlassOptics = {
++  ...CLEAR,
++  shadow: 0,
++  bendDepth: 0.2,
++  rim: 0.62,
++  borderAlpha: 0.13,
++  dark: { ...CLEAR.dark, tint: 0.25, borderAlpha: 0.24 },
++}
+ export function Layer({
+   clear = false,
+   still = false,
++  backdrop,
+ }: {
+   clear?: boolean
+   still?: boolean
++  backdrop?: string
+ }) {
+   const active = useContext(Power)
+   return active ? (
+     <GlassLayer
+       material={clear ? 'clear' : 'tinted'}
+-      tint={clear ? 0.25 : undefined}
+-      blur={clear ? 4 : 0}
++      tint={clear ? 0.16 : undefined}
++      blur={0}
++      optics={clear ? CLEAR : POLISHED}
++      backdrop={backdrop}
+       swell={!still}
+       pull={!still}
+     />
+@@ -35,13 +77,14 @@
+ }
+ export function Glass({
+   clear,
++  backdrop,
+   className = '',
+   children,
+   ...props
+-}: ButtonHTMLAttributes<HTMLButtonElement> & { clear?: boolean }) {
++}: ButtonHTMLAttributes<HTMLButtonElement> & { clear?: boolean; backdrop?: string }) {
+   return (
+     <button {...props} data-glass-host="" className={'press ' + className}>
+-      <Layer clear={clear} />
++      <Layer clear={clear} backdrop={backdrop} />
+       <span>{children}</span>
+     </button>
+   )
+@@ -210,11 +253,13 @@
+ }
+ export function Capsule({ children }: { children: ReactNode }) {
+   const active = useContext(Power)
+-  return active ? (
+-    <GlassCard tint={0.32} blur={5} className="rounded-full capsule">
++  return (
++    <div className="capsule" data-glass-host="">
++      {active && (
++        <GlassLayer material="clear" tint={0.28} blur={0} optics={CAPSULE}
++          backdrop=".inputZone" swell={false} pull={false} />
++      )}
+       {children}
+-    </GlassCard>
+-  ) : (
+-    <div className="capsule">{children}</div>
++    </div>
+   )
+ }
+--- a/src/components/studio/Library.tsx
++++ b/src/components/studio/Library.tsx
+@@ -106,7 +106,7 @@
+       </div>
+       <div className="find">
+         <label data-glass-host="" className="search">
+-          <Layer still />
++          <Layer clear still />
+           <Search />
+           <input
+             type="search"
+@@ -122,7 +122,7 @@
+           className="filter"
+           onClick={manage}
+         >
+-          <Layer />
++          <Layer clear />
+           <SlidersHorizontal />
+         </button>
+       </div>
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -668,6 +668,7 @@
+           <span className="subtitle">{t('变声工作台', 'Voice studio')}</span>
+           <div className="actions">
+             <Glass
++              clear
+               className="status"
+               disabled={locked}
+               onClick={() => open('engine')}
+@@ -772,7 +773,7 @@
+                   onClick={() => file.current?.click()}
+                 >
+                   <span className="cloud" data-glass-host="">
+-                    <Layer clear />
++                    <Layer clear backdrop=".inputZone" />
+                     <Upload />
+                   </span>
+                   <strong>
+@@ -903,6 +904,7 @@
+                     <Glass
+                       key={i}
+                       clear
++                      backdrop=".inputZone"
+                       disabled={busy}
+                       title={t('本地合成示例', 'Synthesized sample')}
+                       onClick={() =>
+--- a/src/studio.css
++++ b/src/studio.css
+@@ -1716,3 +1716,37 @@
+ .slot:active em {
+   display: block;
+ }
++
++/* Clear first paint and WebGL fallback, without simulating the old fog. */
++:root {
++  --vela-clear-face: #ffffff78;
++  --vela-clear-rim: #2d659744;
++  --vela-clear-edge: #ffffffd9;
++}
++:root.dark {
++  --vela-clear-face: #28466447;
++  --vela-clear-rim: #b5d9ff52;
++  --vela-clear-edge: #dcefff38;
++}
++:is(.status, .search, .filter, .cloud, .samples .press, .capsule)[data-glass-host]:not([data-glass-ready]) {
++  background-color: var(--vela-clear-face);
++  box-shadow: inset 0 0 0 1px var(--vela-clear-rim),
++    inset 0 2px 0 var(--vela-clear-edge);
++  backdrop-filter: none;
++}
++
++/* The lens and droplet still use the kit's springs. Let the text glide in
++   separately so a state change doesn't temporarily smear the label. */
++@keyframes vela-label-rise {
++  from { opacity: 0; transform: translateY(3px); }
++}
++@media (prefers-reduced-motion: no-preference) {
++  .convert [data-glass-letter],
++  .convert [data-glass-in] {
++    animation-name: vela-label-rise;
++  }
++  .convert [data-glass-letter] {
++    display: inline-block;
++    white-space: pre;
++  }
++}

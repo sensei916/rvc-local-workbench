@@ -19,3 +19,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Additional MIT notices for the integrated effects
+Copyright (c) 2026 Jakub Antalik (Distortion Waves)
+Glimm, copyright Noman Ijaz (glimm.dev)
+Glisse (github.com/0kzh/glisse)
