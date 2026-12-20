@@ -56,6 +56,7 @@ export type Request = Task &
     modelId: string
     mode?: Mode
     segments?: Segment[]
+    crossfadeMs?: number
     previewRangeSec?: RangeSec
     schedule?: 'buffer' | 'stream'
   }
@@ -210,7 +211,7 @@ export function createLocalRvcEngine(config: Config = {}) {
         ? bundle.stems.get(v.rate)!
         : bundle
       const vocal = cues.length
-        ? await chorus(tracks, cues, rate, reference[0].length)
+        ? await chorus(tracks, cues, rate, reference[0].length, req.crossfadeMs)
         : tracks.get(v.id)!
       const cut = (channels: PCM[]) => trim({ rate, channels }).channels
       const stems = {

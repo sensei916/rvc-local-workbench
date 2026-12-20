@@ -91,6 +91,7 @@ export async function chorus(
   segments: Segment[],
   rate: number,
   n: number,
+  crossfadeMs = 60,
 ) {
   const ctx = new OfflineAudioContext(1, n, rate)
   for (const [id, x] of tracks) {
@@ -105,7 +106,11 @@ export async function chorus(
       const t = segments[j].start,
         prev = segments[j - 1],
         next = segments[j + 1]?.start ?? n / rate
-      const dt = Math.min(0.06, (t - prev.start) / 2, (next - t) / 2)
+      const dt = Math.min(
+        Math.max(0.001, Math.min(0.5, crossfadeMs / 1000)),
+        (t - prev.start) / 2,
+        (next - t) / 2,
+      )
       if (segments[j].id === prev.id || ![prev.id, segments[j].id].includes(id))
         continue
       gain.gain.setValueCurveAtTime(

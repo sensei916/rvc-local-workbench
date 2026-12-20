@@ -1,10 +1,10 @@
 # Vela 本地引擎接入与验证
 
-此分支提供独立的 TypeScript 适配层。当前仓库没有下一版界面的 `src/contracts/engine.ts`，所以还需用该项目的真实 `VoiceStudioAdapter` 校验方法名、参数、事件和返回值。没有创建替代类型来模拟通过。现有页面仍沿用原入口，布局、动效、CSS、文案和注册流程均保持原样。
+下文说明底层 API。新版已通过 [前端契约](../src/contracts/engine.ts) 接入，具体映射与注册逻辑见 [前端接入说明](../INTEGRATION.md)。
 
 ## 入口
 
-开发时导入 `src/adapters/index.ts`。构建后可从站点根目录下的 `engine.js` 导入。保留相邻的 `assets/` 和 `runtime/`，文档基址应指向站点所在目录。独立前端提供注册函数后，用 `installLocalEngine(registerEngineAdapter)` 注入默认实例，或注册自定义实例。模块导入本身不启动任务。
+开发时导入 `src/adapters/index.ts`。构建后可从站点根目录下的 `engine.js` 导入。保留相邻的 `assets/` 和 `runtime/`，文档基址应指向站点所在目录。底层调用方可用 `installLocalEngine(callback)` 获取默认实例。模块导入本身不启动任务。
 
 ```ts
 import { createLocalRvcEngine } from './src/adapters'
@@ -48,7 +48,7 @@ const fileToSave = await studio.exportAudio(result.audio, 'wav')
 
 ## 静态资源与信任范围
 
-只使用自己有权使用的模型、原声和样片。应用本身没有音频上传或远程计算接口。现有界面空镜像仍只读本地。**新适配器**省略 mirrors 时，缺失模型会向原发布者的 GitHub Pages 与 raw.githubusercontent.com 请求静态清单和资源，镜像能看到路径、IP 等常规请求信息。配置 `mirrors: []` 可禁止模型网络请求。自定义静态地址要求 HTTPS 或同源，不携带凭据，不跟随重定向。
+只使用自己有权使用的模型、原声和样片。应用本身没有音频上传或远程计算接口。界面留空镜像表示使用默认静态地址。**新适配器**省略 mirrors 时，缺失模型会向原发布者的 GitHub Pages 与 raw.githubusercontent.com 请求静态清单和资源，镜像能看到路径、IP 等常规请求信息。配置 `mirrors: []` 可禁止模型网络请求。自定义静态地址要求 HTTPS 或同源，不携带凭据，不跟随重定向。
 
 - 内置声线优先使用与目录固定摘要匹配的修订版。按模型逐个入库，默认每个模型并行请求三个分块。验证大小、已提供的分块与整包摘要，读取缓存时重算 SHA-256。自定义网络和检索码本在一个事务中写入。
 - 核对版本 23 的允许清单后，五个基础文件、61 个声线和 61 个检索码本共 127 项，96 项有整包摘要。普通 HuBERT、RMVPE 和 29 个码本缺少该值。默认两个固定地址会对这些旧资源逐块各取一份并比较 SHA-256，任一失败或内容不同则停止。首次双份流量较大，两者同属一个发布者，无法独立认证上游。可用 `pins` 提供可信的文件名到 SHA-256 映射以避免重复下载。自定义镜像缺失摘要会被拒绝。
