@@ -1,0 +1,20 @@
+"""Prepare static runtime chunks from the pinned npm packages before the Vite build."""
+from pathlib import Path
+import gzip,hashlib,json
+from shutil import copyfile
+root=Path('release/runtime')
+root.mkdir(parents=True,exist_ok=True)
+spec={}
+for key,src in [('tts','@echogarden/espeak-ng-emscripten/espeak-ng.data'),('wasm','onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm')]:
+ data=(Path('node_modules')/src).read_bytes()
+ digest=hashlib.sha256(data).hexdigest()
+ packed=gzip.compress(data,compresslevel=6,mtime=0)
+ chunks=[]
+ for i in range(0,len(packed),600000):
+  name=f'{key}-{digest[:12]}-{len(chunks)}.part'
+  (root/name).write_bytes(packed[i:i+600000])
+  chunks.append(name)
+ assert gzip.decompress(b''.join((root/name).read_bytes() for name in chunks))==data
+ spec[key]=dict(chunks=chunks,sha256=digest,length=len(data))
+ print(key,len(data),len(packed),len(chunks),digest)
+Path('src/engine/parts.json').write_text(json.dumps(spec))
