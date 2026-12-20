@@ -1,0 +1,1105 @@
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useRef, useContext, useEffect, useMemo } from 'react'
++import { useState, useRef, useContext, useEffect, useLayoutEffect, useMemo } from 'react'
+ import { createRoot } from 'react-dom/client'
+ import {
+   AudioLines,
+@@ -85,7 +85,9 @@
+ import { Swell } from './components/scrolltide/Swell'
+ import { presets } from './engine/analysis/doctor'
+ import './font.css'
++import { changeAppearance, MotionValue, Presence } from './components/studio/motion'
+ import './studio.css'
++import './studio-motion.css'
+ 
+ const saved = (key: string, def: string) => {
+   try {
+@@ -108,14 +110,14 @@
+   'models' | 'collections' | 'history' | 'advanced' | 'export' | 'engine'
+ function Root() {
+   const [en, language] = useState(saved('language', 'zh') === 'en')
+-  useEffect(() => {
++  useLayoutEffect(() => {
+     document.documentElement.lang = en ? 'en' : 'zh-CN'
+     document.title = en ? 'Vela · Voice studio' : 'Vela · 变声工作台'
+     keep('language', en ? 'en' : 'zh')
+   }, [en])
+   return (
+     <English.Provider value={en}>
+-      <Studio toggle={() => language(!en)} />
++      <Studio toggle={() => changeAppearance(() => language((was) => !was))} />
+     </English.Provider>
+   )
+ }
+@@ -167,7 +169,8 @@
+   const file = useRef<HTMLInputElement>(null),
+     job = useRef<AbortController | null>(null),
+     rec = useRef<Capture | undefined>(undefined),
+-    toast = useRef(0)
++    toast = useRef(0),
++    touchedTabs = useRef(false)
+   const [lightweight, reduce] = useState(
+     () => matchMedia('(prefers-reduced-motion:reduce)').matches,
+   )
+@@ -229,7 +232,7 @@
+       clearTimeout(toast.current)
+     }
+   }, [])
+-  useEffect(() => {
++  useLayoutEffect(() => {
+     keep('theme', dark ? 'dark' : 'light')
+     document.documentElement.classList.toggle('dark', dark)
+   }, [dark])
+@@ -538,8 +541,10 @@
+       save(blob, label + '.' + (format === 'wav16' ? 'wav' : format))
+       show(undefined)
+     })
+-  const taskBox = busy ? (
+-    <section className="task">
++  const taskBox = (
++    <Presence on={busy}>
++    {busy && (
++    <section className="task motion-enter">
+       <div role="status">
+         <strong>
+           {progress
+@@ -553,19 +558,29 @@
+           {progress?.etaSec ? t('约 ', 'About ') + progress.etaSec + ' s ' : ''}
+           {progress?.bytesLoaded ? fmt(progress.bytesLoaded) : ''}
+         </small>
+-        <progress value={progress?.percent} max={100} />
++        <div className="taskTrack" role="progressbar"
++          aria-label={t('处理进度', 'Processing progress')}
++          aria-valuenow={progress ? Math.max(0, Math.min(100, progress.percent)) : undefined}
++          aria-valuemin={0} aria-valuemax={100}
++          data-indeterminate={!progress || undefined}>
++          <i style={{ transform: progress ? 'scaleX(' + Math.max(0, Math.min(1, progress.percent / 100)) + ')' : undefined }} />
++        </div>
+       </div>
+       <button onClick={() => job.current?.abort()}>
+         {t('取消', 'Cancel')}
+       </button>
+     </section>
+-  ) : null
+-  const toastBox = note ? (
+-    <button role="status" className="notice" onClick={() => say('')}>
+-      {note}
+-      <X />
+-    </button>
+-  ) : null
++    )}
++    </Presence>
++  )
++  const toastBox = (
++    <Presence on={!!note}>
++      {note && <button role="status" className="notice motion-enter" onClick={() => say('')}>
++        <MotionValue value={note}>{note}</MotionValue>
++        <X />
++      </button>}
++    </Presence>
++  )
+   const voicePicker = useMemo(
+     () =>
+       v ? (
+@@ -689,7 +704,7 @@
+             <button
+               className="topicon"
+               title={t('切换主题', 'Switch theme')}
+-              onClick={() => theme(!dark)}
++              onClick={() => changeAppearance(() => theme((was) => !was))}
+             >
+               {dark ? <Sun /> : <Moon />}
+             </button>
+@@ -750,7 +765,7 @@
+                     ]}
+                     value={tab}
+                     onChange={(val) => {
+-                      if (!locked) selectTab(val)
++                      if (!locked && val !== tab) { touchedTabs.current = true; selectTab(val) }
+                     }}
+                   />
+                 </Capsule>
+@@ -766,6 +781,7 @@
+                   e.target.value = ''
+                 }}
+               />
++              <div key={tab} className={touchedTabs.current ? 'inputPane inputPane-enter' : 'inputPane'}>
+               {tab === 'file' ? (
+                 <button
+                   className="drop"
+@@ -818,10 +834,8 @@
+                       </Glass>
+                     )}
+                     <Glass className="record" disabled={busy} onClick={record}>
+-                      {mic ? <Square /> : <Mic />}
+-                      {mic
+-                        ? t('结束并使用', 'Stop & use')
+-                        : t('开始录音', 'Record audio')}
++                      <MotionValue value={!!mic} className="motionIcon" decorative>{mic ? <Square /> : <Mic />}</MotionValue>
++                      <MotionValue value={!!mic}>{mic ? t('结束并使用', 'Stop & use') : t('开始录音', 'Record audio')}</MotionValue>
+                     </Glass>
+                   </div>
+                 </div>
+@@ -922,9 +936,11 @@
+                   ))}
+                 </div>
+               )}
++              </div>
+             </section>
++            <Presence on={!!input && !!health}>
+             {input && health && (
+-              <div className="doctor">
++              <div className="doctor motion-enter">
+                 <Check />
+                 <strong>
+                   {mode === 'song'
+@@ -949,6 +965,7 @@
+                 </button>
+               </div>
+             )}
++            </Presence>
+             <section className="tone panel">
+               <div className="toneTop">
+                 <h2>{t('声音调校', 'Voice settings')}</h2>
+@@ -1006,8 +1023,7 @@
+               <div className="pitchHead">
+                 <strong>{t('变调', 'Pitch')}</strong>
+                 <b>
+-                  {settings.pitch > 0 ? '+' : ''}
+-                  {settings.pitch}
++                  {settings.pitch > 0 ? '+' : ''}{settings.pitch}
+                 </b>
+                 <small>{t('半音', 'st')}</small>
+                 <div className="mini">
+@@ -1044,9 +1060,9 @@
+                   <Timbre voice={active[0] ?? v} />
+                   <div>
+                     <strong>
+-                      {active.length
+-                        ? active.map(name).join(' / ')
+-                        : t('选择声线', 'Choose voices')}
++                      <MotionValue value={active.map((voice) => voice.id).join('/')}>
++                    {active.length ? active.map(name).join(' / ') : t('选择声线', 'Choose voices')}
++                  </MotionValue>
+                     </strong>
+                     <small>
+                       {demo
+@@ -1180,8 +1196,9 @@
+                   <ChevronDown />
+                 </button>
+               </div>
++              <Presence on={!!out && !!out.params[out.modelIds[0]]}>
+               {out && out.params[out.modelIds[0]] && (
+-                <small className="resultMeta">
++                <small className="resultMeta motion-enter">
+                   {t('已生成', 'Rendered')} ·{' '}
+                   {name(voices.find((x) => x.id === out.modelIds[0]) ?? v)} ·{' '}
+                   {out.audio.sampleRate / 1000} kHz ·{' '}
+@@ -1189,6 +1206,7 @@
+                   {out.params[out.modelIds[0]].pitch} {t('半音', 'st')}
+                 </small>
+               )}
++              </Presence>
+               <Signal
+                 p={p}
+                 audio={audio}
+@@ -1241,8 +1259,7 @@
+             {taskBox}
+           </>
+         )}
+-        {panel && (
+-          <Sheet title={panelTitle[panel]} close={close}>
++        <Sheet view={panel} title={panel ? panelTitle[panel] : undefined} close={close}>
+             {panel === 'engine' && (
+               <>
+                 <p>
+@@ -1415,8 +1432,7 @@
+             )}
+             {toastBox}
+             {taskBox}
+-          </Sheet>
+-        )}
++        </Sheet>
+       </div>
+     </Power.Provider>
+   )
+--- a/src/studio.css
++++ b/src/studio.css
+@@ -1176,10 +1176,6 @@
+   border-radius: 23px;
+   padding: 6px 12px;
+ }
+-.busy * {
+-  animation-play-state: paused !important;
+-  transition: none !important;
+-}
+ @media (max-width: 1100px) {
+   .app {
+     padding-inline: 20px;
+--- a/src/components/glass/index.tsx
++++ b/src/components/glass/index.tsx
+@@ -2,7 +2,8 @@
+   createContext,
+   useContext,
+   useRef,
+-  useEffect,
++  useLayoutEffect,
++  useState,
+   type ButtonHTMLAttributes,
+   type ReactNode,
+ } from 'react'
+@@ -209,44 +210,80 @@
+     </label>
+   )
+ }
+-export function Sheet({
+-  title,
+-  close,
+-  children,
+-}: {
+-  title: string
++export function Sheet({ view, title, close, children }: {
++  view?: string
++  title?: string
+   close: () => void
+   children: ReactNode
+ }) {
+-  const dialog = useRef<HTMLDialogElement>(null),
+-    t = useT()
+-  useEffect(() => {
+-    const d = dialog.current!
+-    d.showModal()
++  const ref = useRef<HTMLDialogElement>(null), t = useT()
++  const previous = useRef<{ view: string; title?: string; children: ReactNode }>(null)
++  const opener = useRef<HTMLElement | null>(null)
++  const lastView = useRef<string | undefined>(undefined)
++  const [present, keep] = useState(false)
++  const active = view ? { view, title, children } : present ? previous.current : null
++  useLayoutEffect(() => { if (view) previous.current = { view, title, children } })
++  useLayoutEffect(() => {
++    const dialog = ref.current
++    if (!dialog) return
++    if (view) {
++      if (!dialog.open) {
++        opener.current = document.activeElement as HTMLElement | null
++        dialog.showModal()
++        keep(true)
++      } else if (lastView.current !== view && lastView.current) {
++        dialog.querySelector<HTMLElement>('[data-sheet-close]')?.focus({ preventScroll: true })
++        dialog.scrollTop = 0
++      }
++      lastView.current = view
++      return
++    }
++
++    if (!dialog.open) return
++    const end = () => {
++      if (!dialog.open) return
++      dialog.close()
++      keep(false)
++      lastView.current = undefined
++      const source = opener.current
++      if (source?.isConnected && !source.matches(':disabled')) source.focus({ preventScroll: true })
++    }
++    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return }
++    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
++    const stop = () => { if (reduced.matches) end() }
++    const onEnd = (event: AnimationEvent) => {
++      if (event.target === dialog && event.animationName === 'vela-sheet-hide') end()
++    }
++    // Finish on the real exit frame. Keep a fallback for stylesheets blocked by
++    // the browser and return immediately if the user turns reduced motion on.
++    const timer = window.setTimeout(end, 440)
++    dialog.addEventListener('animationend', onEnd)
++    reduced.addEventListener('change', stop)
+     return () => {
+-      d.close()
++      window.clearTimeout(timer)
++      dialog.removeEventListener('animationend', onEnd)
++      reduced.removeEventListener('change', stop)
+     }
+-  }, [])
++  }, [view])
++
++  if (!active) return null
+   return (
+     <dialog
+-      ref={dialog}
+-      aria-label={title}
+-      onCancel={(e) => {
+-        e.preventDefault()
+-        close()
+-      }}
+-      onClick={(e) => {
+-        if (e.target === dialog.current) close()
+-      }}
++      ref={ref}
++      className="studioSheet"
++      aria-label={active.title}
++      data-closing={!view || undefined}
++      onCancel={(e) => { e.preventDefault(); if (view) close() }}
++      onClick={(e) => { if (view && e.target === e.currentTarget) close() }}
+     >
+-      <div className="sheet">
++      <div className="sheet" inert={!view}>
+         <div className="sheetHead">
+-          <h2>{title}</h2>
+-          <Glass aria-label={t('关闭', 'Close')} onClick={close}>
++          <h2>{active.title}</h2>
++          <Glass data-sheet-close="" aria-label={t('关闭', 'Close')} onClick={close}>
+             <X />
+           </Glass>
+         </div>
+-        {children}
++        <div key={active.view} className="sheetBody">{active.children}</div>
+       </div>
+     </dialog>
+   )
+--- a/src/components/studio/Library.tsx
++++ b/src/components/studio/Library.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useContext } from 'react'
++import { useState, useContext, useRef, type CSSProperties } from 'react'
+ import {
+   Search,
+   SlidersHorizontal,
+@@ -13,6 +13,7 @@
+ import type { Voice } from '../../contracts/engine'
+ import { English, useT, groups } from '../../i18n'
+ import { Layer } from '../glass'
++import { MotionValue, Presence, useVoiceMotion } from './motion'
+ export function Timbre({ voice }: { voice: Voice }) {
+   const seed = Array.from(voice.id).reduce((s, k) => s + k.charCodeAt(0), 0)
+   const hue = [217, 156, 23, 334, 190, 356, 244, 44, 175][seed % 9]
+@@ -84,6 +85,8 @@
+       (!group || v.group === group) &&
+       (!list || collections.find((c) => c.name === list)?.ids.includes(v.id)),
+   )
++  const grid = useRef<HTMLDivElement>(null)
++  useVoiceMotion(grid, JSON.stringify([wide, group, list, visible.map((voice) => voice.id)]))
+   const name = (v: Voice) => (en ? v.en : v.zh)
+   return (
+     <aside
+@@ -92,7 +95,7 @@
+     >
+       <div className="libHead">
+         <h2>
+-          {t('声线库', 'Voices')} <small>{visible.length}</small>
++          {t('声线库', 'Voices')} <small><MotionValue value={visible.length}>{visible.length}</MotionValue></small>
+         </h2>
+         <button
+           className="link"
+@@ -101,7 +104,7 @@
+           onClick={comparison}
+         >
+           <AudioLines />
+-          {compare ? t('退出对比', 'End comparison') : t('对比试听', 'Compare')}
++          <MotionValue value={compare}>{compare ? t('退出对比', 'End comparison') : t('对比试听', 'Compare')}</MotionValue>
+         </button>
+       </div>
+       <div className="find">
+@@ -147,13 +150,13 @@
+           {t('收藏', 'Saved')}
+         </button>
+         <label className="pick" data-active={!!group}>
+-          <span>
++          <MotionValue value={group}>
+             {group
+               ? en
+                 ? (groups[group] ?? group)
+                 : group
+               : t('学园', 'School')}
+-          </span>
++          </MotionValue>
+           <ChevronDown />
+           <select
+             aria-label={t('学园', 'School')}
+@@ -172,7 +175,7 @@
+           </select>
+         </label>
+         <label className="pick" data-active={!!list && list !== '♥'}>
+-          <span>{list && list !== '♥' ? list : t('合集', 'Lists')}</span>
++          <MotionValue value={list}>{list && list !== '♥' ? list : t('合集', 'Lists')}</MotionValue>
+           <ChevronDown />
+           <select
+             aria-label={t('合集筛选', 'Filter lists')}
+@@ -196,8 +199,9 @@
+           </select>
+         </label>
+       </div>
++      <Presence on={compare}>
+       {compare && (
+-        <p className="compareNote">
++        <p className="compareNote motion-enter">
+           {t(
+             '选 2–3 个声线，用同一段声音对比',
+             'Choose 2–3 voices for the same clip',
+@@ -205,11 +209,12 @@
+           · {compared.length}/3
+         </p>
+       )}
+-      <div className="voiceGrid" key={group + '_' + list + query}>
++      </Presence>
++      <div className="voiceGrid" ref={grid} style={{ '--motion-voice-count': Math.max(1, visible.length) } as CSSProperties}>
+         {visible.map((v) => {
+           const active = compare ? compared.includes(v.id) : id === v.id
+           return (
+-            <article key={v.id} data-selected={active} className="voice">
++            <article key={v.id} data-motion-voice={v.id} data-selected={active} className="voice">
+               <button
+                 className="portrait"
+                 aria-label={name(v)}
+@@ -228,11 +233,9 @@
+                     {v.center ? ' · ' + v.center + ' Hz' : ''}
+                   </small>
+                 </span>
+-                {active && (
+-                  <i className="chosen">
+-                    {compare ? 'ABC'[compared.indexOf(v.id)] : <Check />}
+-                  </i>
+-                )}
++                <i className="chosen" aria-hidden="true">
++                  {compare && active ? 'ABC'[compared.indexOf(v.id)] : <Check />}
++                </i>
+               </button>
+               <button
+                 className="hear"
+@@ -240,11 +243,9 @@
+                 title={t('试听 3 秒', 'Play 3 seconds') + ' · ' + name(v)}
+                 onClick={() => preview(v)}
+               >
+-                {sounding === v.id ? (
+-                  <Square fill="currentColor" />
+-                ) : (
+-                  <Play fill="currentColor" />
+-                )}
++                <MotionValue value={sounding === v.id} className="motionIcon" decorative>
++                  {sounding === v.id ? <Square fill="currentColor" /> : <Play fill="currentColor" />}
++                </MotionValue>
+               </button>
+               <button
+                 className="heart"
+@@ -259,7 +260,7 @@
+         })}
+         {!visible.length && (
+           <button
+-            className="empty"
++            className="empty motion-enter"
+             onClick={() => {
+               search('')
+               filter('')
+@@ -270,7 +271,7 @@
+           </button>
+         )}
+       </div>
+-      <button className="expand" onClick={() => expand(!wide)}>
++      <button className="expand" aria-expanded={wide} onClick={() => expand(!wide)}>
+         {wide
+           ? t('收起声线库', 'Collapse')
+           : t('展开全部声线', 'Browse all voices')}
+--- a/src/components/studio/Tools.tsx
++++ b/src/components/studio/Tools.tsx
+@@ -1,3 +1,4 @@
++import { MotionValue, Presence } from './motion'
+ import { useEffect, useState, useContext, useRef } from 'react'
+ import {
+   Download,
+@@ -148,7 +149,7 @@
+         </select>
+       </label>
+       {!id && (
+-        <div className="line">
++        <div className="line motion-enter">
+           <select
+             aria-label={t('采样率', 'Sample rate')}
+             value={rate}
+@@ -297,9 +298,16 @@
+   lists: { name: string; ids: string[] }[]
+ }) {
+   const [name, set] = useState(''),
++    [deleting, askDelete] = useState(''),
+     [ids, change] = useState<string[]>([]),
+     t = useT(),
+     en = useContext(English)
++  const deleteTrigger = useRef<HTMLButtonElement>(null)
++  const nameField = useRef<HTMLInputElement>(null)
++  const dismiss = () => {
++    askDelete('')
++    deleteTrigger.current?.focus({ preventScroll: true })
++  }
+   return (
+     <>
+       <div className="wrap">
+@@ -320,6 +328,7 @@
+           ))}
+       </div>
+       <input
++          ref={nameField}
+         placeholder={t('输入合集名称', 'Collection name')}
+         value={name}
+         maxLength={80}
+@@ -339,22 +348,39 @@
+           {t('保存合集', 'Save list')} · {ids.length}
+         </Glass>
+         <button
++          ref={deleteTrigger}
++          aria-expanded={!!deleting}
+           disabled={!lists.some((l) => l.name === name) || name === '♥'}
+-          onClick={() =>
+-            run(async () => {
+-              if (confirm(t('删除这个合集？', 'Delete this list?'))) {
+-                await engine().setCollection(name, null)
+-                set('')
+-                change([])
+-                await refresh()
+-              }
+-            })
+-          }
++          onClick={() => askDelete(name)}
+         >
+           <Trash2 />
+           {t('删除', 'Delete')}
+         </button>
+       </div>
++      <Presence on={!!deleting}>
++        {deleting && (
++          <section className="confirmBox motion-enter" aria-label={t('确认删除合集', 'Confirm list deletion')}
++            onKeyDown={(event) => {
++              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
++            }}>
++            <strong>{t('删除这个合集？', 'Delete this list?')} · {deleting}</strong>
++            <div className="line">
++              <button type="button" autoFocus onClick={dismiss}>{t('取消', 'Cancel')}</button>
++              <Glass onClick={() => {
++                const target = deleting
++                askDelete('')
++                nameField.current?.focus({ preventScroll: true })
++                void run(async () => {
++                  await engine().setCollection(target, null)
++                  set('')
++                  change([])
++                  await refresh()
++                })
++              }}>{t('确认删除', 'Delete list')}</Glass>
++            </div>
++          </section>
++        )}
++      </Presence>
+       <div className="checks">
+         {all.map((v) => (
+           <label key={v.id}>
+@@ -412,7 +438,7 @@
+         entries.map((e) => {
+           const v = voices.find((v) => v.id === e.modelIds[0])
+           return (
+-            <div key={e.id} className="historyRow">
++            <div key={e.id} className="historyRow motion-enter">
+               <div>
+                 <strong>
+                   {v ? (en ? v.en : v.zh) : e.modelIds[0]}{' '}
+@@ -548,10 +574,10 @@
+       />
+       {mode === 'chorus' && (
+         <>
+-          <h3>{t('合唱时间轴', 'Chorus timeline')}</h3>
++          <h3 className="motion-enter">{t('合唱时间轴', 'Chorus timeline')}</h3>
+           {duration ? (
+             <>
+-              <div className="timeline">
++              <div className="timeline motion-enter">
+                 {cues.map((c, i) => (
+                   <span
+                     key={i}
+@@ -568,7 +594,7 @@
+                 ))}
+               </div>
+               {cues.map((s, i) => (
+-                <div className="line" key={i}>
++                <div className="line motion-enter" key={i}>
+                   <input
+                     aria-label={t('开始时间（秒）', 'Start (seconds)')}
+                     type="number"
+@@ -685,7 +711,7 @@
+       </div>
+       {output && (
+         <>
+-          <h3>{t('混音台', 'Mixer')}</h3>
++          <h3 className="motion-enter">{t('混音台', 'Mixer')}</h3>
+           <Slider
+             name={t('人声', 'Vocal')}
+             min={-36}
+@@ -720,7 +746,7 @@
+           )}
+           <div className="line">
+             <Glass onClick={listening ? stop : start}>
+-              {listening ? t('停止', 'Stop') : t('监听混音', 'Monitor')}
++              <MotionValue value={listening}>{listening ? t('停止', 'Stop') : t('监听混音', 'Monitor')}</MotionValue>
+             </Glass>
+             <button onClick={() => remix({})}>{t('重置', 'Reset')}</button>
+             <Glass
+--- a/src/components/scrolltide/Signal.tsx
++++ b/src/components/scrolltide/Signal.tsx
+@@ -2,6 +2,7 @@
+ import { Play, Pause, SkipBack, Volume2, VolumeX } from 'lucide-react'
+ import { clock, useT } from '../../i18n'
+ import { Glass } from '../glass'
++import { MotionValue } from '../studio/motion'
+ export function useTransport() {
+   const ac = useRef<AudioContext | null>(null),
+     src = useRef<AudioBufferSourceNode | null>(null),
+@@ -161,11 +162,9 @@
+         onClick={() => audio && (p.playing ? p.stop(p.time) : p.play(audio))}
+         aria-label={p.playing ? t('暂停', 'Pause') : t('播放', 'Play')}
+       >
+-        {p.playing ? (
+-          <Pause fill="currentColor" />
+-        ) : (
+-          <Play fill="currentColor" />
+-        )}
++        <MotionValue value={p.playing} className="motionIcon" decorative>
++          {p.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
++        </MotionValue>
+       </Glass>
+       <button
+         className="restart"
+@@ -203,7 +202,7 @@
+         title={t('静音', 'Mute')}
+         onClick={() => p.setVolume(p.volume ? 0 : 0.85)}
+       >
+-        {p.volume ? <Volume2 /> : <VolumeX />}
++        <MotionValue value={!!p.volume} className="motionIcon" decorative>{p.volume ? <Volume2 /> : <VolumeX />}</MotionValue>
+       </button>
+     </div>
+   )
+--- /dev/null
++++ b/src/components/studio/motion.tsx
+@@ -0,0 +1,169 @@
++import {
++  useLayoutEffect,
++  useRef,
++  useState,
++  type ReactNode,
++  type RefObject,
++} from "react";
++import { flushSync } from "react-dom";
++
++const reduceMotion = () =>
++  matchMedia("(prefers-reduced-motion: reduce)").matches;
++const ease = "cubic-bezier(.22,.72,.24,1)";
++
++let appearance: ViewTransition | undefined;
++// Whole-page snapshots are reserved for infrequent theme/language changes. Input,
++// drag, audio transport and panel motion never wait for a snapshot.
++export function changeAppearance(update: () => void) {
++  if (
++    reduceMotion() ||
++    document.visibilityState !== "visible" ||
++    !document.startViewTransition
++  )
++    return update();
++  appearance?.skipTransition();
++  const next = document.startViewTransition(() => flushSync(update));
++  appearance = next;
++  const done = () => {
++    if (appearance === next) appearance = undefined;
++  };
++  void next.ready.catch(() => {});
++  void next.finished.then(done, done);
++}
++
++// Hold only the exit frame, never a second interactive copy of the UI.
++export function Presence({
++  on,
++  children,
++}: {
++  on: boolean;
++  children: ReactNode;
++}) {
++  const last = useRef<ReactNode>(null);
++  const [retained, retain] = useState(on);
++  useLayoutEffect(() => {
++    if (on) last.current = children;
++  });
++  useLayoutEffect(() => {
++    if (on) {
++      retain(true);
++      return;
++    }
++    if (reduceMotion()) {
++      retain(false);
++      return;
++    }
++    const id = window.setTimeout(() => retain(false), 155);
++    return () => clearTimeout(id);
++  }, [on]);
++  if (!on && !retained) return null;
++  return (
++    <div className="motionPresence" data-leaving={!on || undefined} inert={!on}>
++      {on ? children : last.current}
++    </div>
++  );
++}
++
++export function MotionValue({
++  value,
++  children,
++  className,
++  decorative = false,
++}: {
++  value: string | number | boolean;
++  children: ReactNode;
++  className?: string;
++  decorative?: boolean;
++}) {
++  const el = useRef<HTMLSpanElement>(null);
++  const prev = useRef(value);
++  useLayoutEffect(() => {
++    if (prev.current === value) return;
++    prev.current = value;
++    if (reduceMotion() || !el.current?.animate) return;
++    const animation = el.current.animate(
++      [
++        { opacity: 0.45, translate: "0 3px" },
++        { opacity: 1, translate: "0 0" },
++      ],
++      { duration: 165, easing: ease },
++    );
++    return () => animation.cancel();
++  }, [value]);
++  return (
++    <span
++      ref={el}
++      className={"motionValue " + (className ?? "")}
++      aria-hidden={decorative || undefined}
++    >
++      {children}
++    </span>
++  );
++}
++
++// Immediate filtering, with motion applied after React commits. Bound the number
++// of animated items; run one scoped geometry read per item, not per frame.
++export function useVoiceMotion(
++  ref: RefObject<HTMLDivElement | null>,
++  revision: string,
++) {
++  const previous = useRef<Map<string, { x: number; y: number }>>(new Map());
++  const animations = useRef<Animation[]>([]);
++  useLayoutEffect(() => {
++    const list = ref.current;
++    if (!list) return;
++    animations.current.forEach((a) => a.cancel());
++    animations.current = [];
++    const bounds = list.getBoundingClientRect();
++    const nodes = [...list.querySelectorAll<HTMLElement>("[data-motion-voice]")]
++      .filter((el) => {
++        const r = el.getBoundingClientRect();
++        return (
++          r.right > bounds.left &&
++          r.left < bounds.right &&
++          r.bottom > bounds.top &&
++          r.top < bounds.bottom
++        );
++      })
++      .slice(0, 14);
++    const old = previous.current;
++    const now = new Map(
++      nodes.map((el) => [
++        el.dataset.motionVoice!,
++        { x: el.offsetLeft, y: el.offsetTop },
++      ]),
++    );
++    previous.current = now;
++    if (!old.size || reduceMotion() || !list.animate) return;
++    for (const [i, el] of nodes.entries()) {
++      const key = el.dataset.motionVoice!,
++        from = old.get(key),
++        pos = now.get(key)!;
++      const dx = from ? from.x - pos.x : 0,
++        dy = from ? from.y - pos.y : 7;
++      if (from && !dx && !dy) continue;
++      const far = Math.abs(dx) + Math.abs(dy) > 95;
++      animations.current.push(
++        el.animate(
++          [
++            {
++              opacity: from && !far ? 1 : 0.35,
++              translate: far ? "0 8px" : dx + "px " + dy + "px",
++            },
++            { opacity: 1, translate: "0 0" },
++          ],
++          {
++            duration: 235,
++            delay: from ? 0 : Math.min(i * 14, 56),
++            fill: "backwards",
++            easing: ease,
++          },
++        ),
++      );
++    }
++  }, [ref, revision]);
++  useLayoutEffect(
++    () => () => animations.current.forEach((a) => a.cancel()),
++    [],
++  );
++}
+--- /dev/null
++++ b/src/studio-motion.css
+@@ -0,0 +1,255 @@
++/* Vela motion: response (fast), continuity (selection), arrival (surface).
++   Input, waveforms, sliders and numerical values stay connected to the finger. */
++:root {
++  --motion-quick: 130ms;
++  --motion-state: 210ms;
++  --motion-surface: 280ms;
++  --motion-close: 180ms;
++  --motion-glide: cubic-bezier(0.22, 0.72, 0.24, 1);
++  --motion-dismiss: cubic-bezier(0.38, 0, 0.7, 0.27);
++}
++
++.inputPane,
++.motionPresence {
++  display: contents;
++}
++.motionValue {
++  display: inline-block;
++}
++.motionIcon {
++  display: inline-grid;
++  place-items: center;
++  flex: none;
++}
++.pick .motionValue {
++  min-width: 0;
++}
++.voiceGrid {
++  position: relative;
++}
++.chosen {
++  opacity: 0;
++  scale: 0.82;
++  pointer-events: none;
++}
++.voice[data-selected="true"] .chosen {
++  opacity: 1;
++  scale: 1;
++}
++.sheetBody {
++  display: flex;
++  flex-direction: column;
++  gap: 14px;
++  min-width: 0;
++}
++.confirmBox {
++  display: grid;
++  gap: 9px;
++  background: var(--bed);
++  border: 1px solid var(--line);
++  border-radius: 15px;
++  padding: 12px;
++}
++.confirmBox .line {
++  justify-content: flex-end;
++}
++.confirmBox .line > button {
++  min-height: 34px;
++  padding-inline: 10px;
++}
++.taskTrack {
++  height: 5px;
++  border-radius: 99px;
++  overflow: hidden;
++  margin-top: 8px;
++  background: color-mix(in srgb, currentColor 20%, transparent);
++}
++.taskTrack i {
++  height: 100%;
++  display: block;
++  border-radius: inherit;
++  background: #569cff;
++  transform-origin: left;
++}
++.taskTrack[data-indeterminate] i {
++  width: 34%;
++}
++
++@media (prefers-reduced-motion: no-preference) {
++  @keyframes vela-arrive {
++    from {
++      opacity: 0.42;
++      translate: 0 7px;
++    }
++    to {
++      opacity: 1;
++      translate: 0 0;
++    }
++  }
++  @keyframes vela-dismiss {
++    to {
++      opacity: 0;
++      translate: 0 -4px;
++    }
++  }
++  @keyframes vela-sheet-show {
++    from {
++      opacity: 0;
++      translate: 0 12px;
++      scale: 0.978;
++    }
++    to {
++      opacity: 1;
++      translate: 0 0;
++      scale: 1;
++    }
++  }
++  @keyframes vela-sheet-hide {
++    to {
++      opacity: 0;
++      translate: 0 7px;
++      scale: 0.988;
++    }
++  }
++  @keyframes vela-backdrop-show {
++    from {
++      opacity: 0;
++    }
++  }
++  @keyframes vela-backdrop-hide {
++    to {
++      opacity: 0;
++    }
++  }
++  @keyframes vela-progress-pulse {
++    0% {
++      translate: -48% 0;
++      opacity: 0.58;
++    }
++    50% {
++      opacity: 1;
++    }
++    100% {
++      translate: 275% 0;
++      opacity: 0.58;
++    }
++  }
++  .motion-enter,
++  .inputPane-enter > * {
++    animation: vela-arrive var(--motion-state) var(--motion-glide) both;
++  }
++  .inputPane-enter > .samples {
++    animation-delay: 28ms;
++  }
++  .motionPresence[data-leaving] > * {
++    pointer-events: none;
++    animation: vela-dismiss 145ms var(--motion-dismiss) both;
++  }
++  .studioSheet[open] {
++    animation: vela-sheet-show var(--motion-surface) var(--motion-glide) both;
++  }
++  .studioSheet[open]::backdrop {
++    animation: vela-backdrop-show var(--motion-state) ease-out both;
++  }
++  .studioSheet[open][data-closing] {
++    pointer-events: none;
++    animation: vela-sheet-hide var(--motion-close) var(--motion-dismiss) both;
++  }
++  .studioSheet[open][data-closing]::backdrop {
++    animation: vela-backdrop-hide var(--motion-close) ease-in both;
++  }
++  /* Only card content enters when routing inside an open sheet; the shell is stable. */
++  .studioSheet .sheetBody {
++    animation: vela-arrive var(--motion-state) var(--motion-glide) both;
++  }
++
++  .app button:not([data-glass-host]),
++  .pick,
++  .file,
++  .search,
++  .chosen,
++  .checks label,
++  .voice,
++  .rail,
++  .caption .dot,
++  .timbre,
++  .readout,
++  .historyRow,
++  .typebox :is(textarea, select),
++  .sheet :is(input, select) {
++    transition:
++      opacity var(--motion-quick) ease-out,
++      color var(--motion-quick) ease-out,
++      background-color var(--motion-state) var(--motion-glide),
++      border-color var(--motion-state) var(--motion-glide),
++      outline-color var(--motion-quick) ease-out,
++      scale var(--motion-quick) var(--motion-glide);
++  }
++  .voice {
++    transition-property:
++      color, background-color, border-color, opacity, transform;
++  }
++  .expand svg {
++    transition: transform var(--motion-state) var(--motion-glide);
++  }
++  .app button:not([data-glass-host]):not(:disabled):active {
++    scale: 0.981;
++  }
++  .app :is(.hear, .heart, .topicon):not(:disabled):active {
++    scale: 0.91;
++  }
++  .app button:focus-visible {
++    outline-color: #429cff;
++  }
++  .checks label:focus-within {
++    background-color: var(--soft);
++    border-radius: 8px;
++  }
++  .taskTrack i {
++    transition: transform var(--motion-state) var(--motion-glide);
++  }
++  .taskTrack[data-indeterminate] i {
++    animation: vela-progress-pulse 1.5s cubic-bezier(0.45, 0, 0.55, 1) infinite
++      both;
++  }
++
++  /* The platform owns native picker popups and file/mic prompts. Animate their
++     in-page anchors and selected values, not a visual duplicate of the picker. */
++  .pick:focus-within,
++  .file:focus-within {
++    background-color: var(--soft);
++  }
++
++  ::view-transition {
++    pointer-events: none;
++  }
++  ::view-transition-group(root) {
++    animation-duration: var(--motion-state);
++    animation-timing-function: var(--motion-glide);
++  }
++  ::view-transition-old(root) {
++    animation-duration: var(--motion-state);
++  }
++  ::view-transition-new(root) {
++    animation-duration: var(--motion-state);
++  }
++
++  @media (max-width: 920px) {
++    .library .voiceGrid {
++      --motion-shelf: 60px;
++      flex: 0 0 auto;
++      height: var(--motion-shelf);
++      transition: height var(--motion-surface) var(--motion-glide);
++    }
++    .library.expanded .voiceGrid {
++      flex: 0 0 auto;
++      height: min(42dvh, calc(var(--motion-voice-count) * 72px + 4px));
++    }
++  }
++}
++
++@media (max-width: 580px) and (prefers-reduced-motion: no-preference) {
++  .library .voiceGrid {
++    --motion-shelf: 55px;
++  }
++}
