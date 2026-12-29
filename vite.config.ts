@@ -3,10 +3,9 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
 const staticFiles: Record<string, string> = {}
-for (const ext of ['js', 'data'])
-  staticFiles['espeak-ng.' + ext] =
-    '@echogarden/espeak-ng-emscripten/espeak-ng.' + ext
-for (const ext of ['mjs', 'wasm'])
+for (const ext of ['js'])
+  staticFiles['espeak-ng.' + ext] = '@echogarden/espeak-ng-emscripten/espeak-ng.' + ext
+for (const ext of ['mjs'])
   staticFiles['ort-wasm-simd-threaded.jsep.' + ext] =
     'onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.' + ext
 const mime = (id: string) =>
@@ -18,12 +17,7 @@ const mime = (id: string) =>
 export default defineConfig({
   base: './',
   resolve: {
-    conditions: [
-      'onnxruntime-web-use-extern-wasm',
-      'module',
-      'browser',
-      'development|production',
-    ],
+    conditions: ['onnxruntime-web-use-extern-wasm', 'module', 'browser', 'development|production'],
   },
   plugins: [
     react(),

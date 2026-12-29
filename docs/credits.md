@@ -7,3 +7,10 @@
 - MP3 编码由 [@breezystack/lamejs](https://github.com/shijinyu/lamejs) 1.2.7 提供，单独加载，基于 [LAME](https://lame.sourceforge.io/)。参见 [声明](LAME-notice.txt) 与 [LGPL v3](LGPL-3.txt)。未直接修改编码器。
 - Vite、TypeScript、Tailwind CSS、Playwright、Prettier、tsx、fake-indexeddb 与 Python onnx 为开发及测试工具。仓库交付源码与锁文件，不包含安装目录、生产二进制包或测试图。公开托管自行构建的发行物前，应核对每项依赖及其传递依赖的分发条件，随发行物提供适用的许可、署名和相应版本源码，尤其注意 GPL 与 LGPL。此处未替项目所有者指定新源码的对外许可。
 
+
+## 2.0 增补
+
+- [Mediabunny 1.66.8 原始源码](https://github.com/Vanilagy/mediabunny/tree/v1.66.8) 和 [版本说明](https://github.com/Vanilagy/mediabunny/releases/tag/v1.66.8)。使用本地文件解复用、WebCodecs 能力检测、带采样时间戳的音视频封装。该库保留 [MPL 2.0](MPL-2.0.txt)，未修改上游文件。可从锁定的 npm 包或链接获取对应源码。
+- 本项目实现的 FLAC 编码参考 [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html)，PCM24 使用与 WAV 同一确定性量化路径。MP4、WebM、Ogg 依据实际探测的编码组合启用。
+- 可选预览启动器采用 [Go 1.27.5](https://go.dev/dl/) 的标准库构建。使用该启动器的预览压缩包在根目录提供 Go-LICENSE.txt、Go-PATENTS.txt 和 preview.go。启动器只在本机提供静态文件。
+- 工程测试使用在运行时生成的合成信号、虚拟麦克风及未训练 ONNX 图。无权重再分发或声音授权声明。浏览器运行时许可证和依赖声明以同版构建内的 licenses/ 为准。

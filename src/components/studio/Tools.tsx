@@ -1,3 +1,4 @@
+import { MotionValue, Presence } from './motion'
 import { useEffect, useState, useContext, useRef } from 'react'
 import {
   Download,
@@ -9,7 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { Glass, GlassSlideToConfirm, Slider, Tabs, Toggle } from '../glass'
-import { English, useT, clock, fmt } from '../../i18n'
+import { English, useT, fmt } from '../../i18n'
 import type {
   Voice,
   Settings,
@@ -61,9 +62,10 @@ export function Models({
 }) {
   const t = useT(),
     en = useContext(English)
-  const [url, edit] = useState(mirror),
+  const [url, edit] = useState(mirror==='local'?'':mirror),
     [rate, sr] = useState(40000),
     [encoder, enc] = useState('hubert.onnx'),
+    [rights,confirmRights]=useState(false),
     [id, pick] = useState(''),
     [items, cache] = useState<{ key: string; size: number }[]>([])
   const engineRef = engine()
@@ -95,7 +97,7 @@ export function Models({
               'Demo uses chimes and pitch effects, not a trained voice.',
             )
           : t(
-              '只使用获授权的模型和录音。首次转换会下载模型，可能超过 1 GB。音频留在本机。',
+              '只使用获授权的模型和录音。只有明确获权的资源可在确认后下载，可能超过 1 GB。音频留在本机。',
               'Use authorized voices and recordings. First use may download over 1 GB. Audio stays on this device.',
             )}
       </p>
@@ -148,7 +150,7 @@ export function Models({
         </select>
       </label>
       {!id && (
-        <div className="line">
+        <div className="line motion-enter">
           <select
             aria-label={t('采样率', 'Sample rate')}
             value={rate}
@@ -179,12 +181,13 @@ export function Models({
           'Choose base files, a Vela ZIP, or both voice ONNX and retrieval.bin.',
         )}
       </p>
+      <label><input type="checkbox" checked={rights} onChange={e=>confirmRights(e.target.checked)}/>{t('我有权使用所选模型、训练来源和声音。仅在本机使用。','I have permission to use these files and voices locally.')}</label>
       <label className="file">
         {t('导入本地模型', 'Import local models')}
         <input
           type="file"
           multiple
-          accept=".zip,.onnx,.bin"
+          disabled={!rights} accept=".zip,.onnx,.bin"
           onChange={(e) => {
             const a = Array.from(e.target.files ?? [])
             e.target.value = ''
@@ -193,7 +196,7 @@ export function Models({
                 const v = await engineRef.importLocalModel(a, {
                   rate,
                   encoder,
-                  modelId: id || undefined,
+                  modelId: id || undefined,rightsConfirmed:rights,
                 })
                 await refresh()
                 if (v) select(v.id)
@@ -251,7 +254,7 @@ export function Models({
           })
         }
       >
-        {t('预热基础模型', 'Preload base models')}
+        {t('下载基础模型', 'Download base models')}
       </Glass>
       {items.map((x) => (
         <div key={x.key} className="pair">
@@ -297,9 +300,16 @@ export function Collections({
   lists: { name: string; ids: string[] }[]
 }) {
   const [name, set] = useState(''),
+    [deleting, askDelete] = useState(''),
     [ids, change] = useState<string[]>([]),
     t = useT(),
     en = useContext(English)
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
+  const nameField = useRef<HTMLInputElement>(null)
+  const dismiss = () => {
+    askDelete('')
+    deleteTrigger.current?.focus({ preventScroll: true })
+  }
   return (
     <>
       <div className="wrap">
@@ -320,6 +330,7 @@ export function Collections({
           ))}
       </div>
       <input
+          ref={nameField}
         placeholder={t('输入合集名称', 'Collection name')}
         value={name}
         maxLength={80}
@@ -339,22 +350,39 @@ export function Collections({
           {t('保存合集', 'Save list')} · {ids.length}
         </Glass>
         <button
+          ref={deleteTrigger}
+          aria-expanded={!!deleting}
           disabled={!lists.some((l) => l.name === name) || name === '♥'}
-          onClick={() =>
-            run(async () => {
-              if (confirm(t('删除这个合集？', 'Delete this list?'))) {
-                await engine().setCollection(name, null)
-                set('')
-                change([])
-                await refresh()
-              }
-            })
-          }
+          onClick={() => askDelete(name)}
         >
           <Trash2 />
           {t('删除', 'Delete')}
         </button>
       </div>
+      <Presence on={!!deleting}>
+        {deleting && (
+          <section className="confirmBox motion-enter" aria-label={t('确认删除合集', 'Confirm list deletion')}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
+            }}>
+            <strong>{t('删除这个合集？', 'Delete this list?')} · {deleting}</strong>
+            <div className="line">
+              <button type="button" autoFocus onClick={dismiss}>{t('取消', 'Cancel')}</button>
+              <Glass onClick={() => {
+                const target = deleting
+                askDelete('')
+                nameField.current?.focus({ preventScroll: true })
+                void run(async () => {
+                  await engine().setCollection(target, null)
+                  set('')
+                  change([])
+                  await refresh()
+                })
+              }}>{t('确认删除', 'Delete list')}</Glass>
+            </div>
+          </section>
+        )}
+      </Presence>
       <div className="checks">
         {all.map((v) => (
           <label key={v.id}>
@@ -412,7 +440,7 @@ export function History({
         entries.map((e) => {
           const v = voices.find((v) => v.id === e.modelIds[0])
           return (
-            <div key={e.id} className="historyRow">
+            <div key={e.id} className="historyRow motion-enter">
               <div>
                 <strong>
                   {v ? (en ? v.en : v.zh) : e.modelIds[0]}{' '}
@@ -481,7 +509,6 @@ export function Advanced({
   remix,
   apply,
   dirty,
-  scene,
 }: {
   all: Voice[]
   voice: Voice
@@ -548,10 +575,10 @@ export function Advanced({
       />
       {mode === 'chorus' && (
         <>
-          <h3>{t('合唱时间轴', 'Chorus timeline')}</h3>
+          <h3 className="motion-enter">{t('合唱时间轴', 'Chorus timeline')}</h3>
           {duration ? (
             <>
-              <div className="timeline">
+              <div className="timeline motion-enter">
                 {cues.map((c, i) => (
                   <span
                     key={i}
@@ -568,7 +595,7 @@ export function Advanced({
                 ))}
               </div>
               {cues.map((s, i) => (
-                <div className="line" key={i}>
+                <div className="line motion-enter" key={i}>
                   <input
                     aria-label={t('开始时间（秒）', 'Start (seconds)')}
                     type="number"
@@ -685,7 +712,7 @@ export function Advanced({
       </div>
       {output && (
         <>
-          <h3>{t('混音台', 'Mixer')}</h3>
+          <h3 className="motion-enter">{t('混音台', 'Mixer')}</h3>
           <Slider
             name={t('人声', 'Vocal')}
             min={-36}
@@ -720,7 +747,7 @@ export function Advanced({
           )}
           <div className="line">
             <Glass onClick={listening ? stop : start}>
-              {listening ? t('停止', 'Stop') : t('监听混音', 'Monitor')}
+              <MotionValue value={listening}>{listening ? t('停止', 'Stop') : t('监听混音', 'Monitor')}</MotionValue>
             </Glass>
             <button onClick={() => remix({})}>{t('重置', 'Reset')}</button>
             <Glass

@@ -1,7 +1,7 @@
 import { check, type Track } from '../dsp'
 import type { Segment } from '../audio'
 export type RangeSec = readonly [number, number]
-export function excerpt(t: Track, range?: RangeSec) {
+export function excerpt(t: Track, range?: RangeSec, clip = false) {
   const r = t.rate,
     n = t.channels[0]?.length
   if (
@@ -19,7 +19,7 @@ export function excerpt(t: Track, range?: RangeSec) {
     a < 0 ||
     b > n / r + 1e-7 ||
     b <= a ||
-    (range && b - a > 10.0000001)
+    (range && !clip && b - a > 10.0000001)
   )
     throw Error('RANGE')
   const left = Math.round(a * r),
@@ -38,10 +38,7 @@ export function excerpt(t: Track, range?: RangeSec) {
       rate: out.rate,
       channels: out.channels.map((x) => {
         if (x.length < offset + length - 1 || !length) throw Error('TRIM')
-        const y =
-          offset === 0 && length === x.length
-            ? x
-            : x.slice(offset, offset + length)
+        const y = offset === 0 && length === x.length ? x : x.slice(offset, offset + length)
         if (y.length === length) return check(y)
         const z = new Float32Array(length)
         z.set(y)
@@ -52,12 +49,7 @@ export function excerpt(t: Track, range?: RangeSec) {
   }
   return { input, trim, from: from / r, until: until / r }
 }
-export function timeline(
-  segments: Segment[],
-  from: number,
-  until: number,
-  duration: number,
-) {
+export function timeline(segments: Segment[], from: number, until: number, duration: number) {
   if (
     !segments.length ||
     segments[0].start !== 0 ||

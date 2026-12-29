@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { Play, Pause, SkipBack, Volume2, VolumeX } from 'lucide-react'
 import { clock, useT } from '../../i18n'
 import { Glass } from '../glass'
+import { MotionValue } from '../studio/motion'
 export function useTransport() {
   const ac = useRef<AudioContext | null>(null),
     src = useRef<AudioBufferSourceNode | null>(null),
@@ -161,11 +162,9 @@ export function Signal({
         onClick={() => audio && (p.playing ? p.stop(p.time) : p.play(audio))}
         aria-label={p.playing ? t('暂停', 'Pause') : t('播放', 'Play')}
       >
-        {p.playing ? (
-          <Pause fill="currentColor" />
-        ) : (
-          <Play fill="currentColor" />
-        )}
+        <MotionValue value={p.playing} className="motionIcon" decorative>
+          {p.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+        </MotionValue>
       </Glass>
       <button
         className="restart"
@@ -203,7 +202,7 @@ export function Signal({
         title={t('静音', 'Mute')}
         onClick={() => p.setVolume(p.volume ? 0 : 0.85)}
       >
-        {p.volume ? <Volume2 /> : <VolumeX />}
+        <MotionValue value={!!p.volume} className="motionIcon" decorative>{p.volume ? <Volume2 /> : <VolumeX />}</MotionValue>
       </button>
     </div>
   )

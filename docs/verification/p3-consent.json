@@ -1,0 +1,79 @@
+{
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch": false,
+  "browser": "158.0.8127.0",
+  "requests": {
+    "entry": 1,
+    "assets": 48,
+    "sw.js": 1,
+    "LICENSE-liquid-glass.txt": 1,
+    "engine.js": 1,
+    "index.html": 1,
+    "licenses": 11,
+    "manifest.webmanifest": 1,
+    "runtime": 44,
+    "vela-192.png": 1,
+    "vela-512.png": 1,
+    "vela-safe-512.png": 1,
+    "vela.svg": 1,
+    "offline-assets.json": 1,
+    "private-fixture": 9
+  },
+  "errors": [],
+  "outbound": [],
+  "firstReadyMs": 5250,
+  "transfers": [
+    [
+      "GET",
+      "models/manifest.json",
+      false
+    ],
+    [
+      "HEAD",
+      "models/ba248527db9bce5d107477b90d4b5b35e1102a19acdc39f85fa573d79283a60a.bin",
+      false
+    ],
+    [
+      "HEAD",
+      "models/92deaa3078fe7b193f29322987172bedae51594b233dc91de442b93869e9a530.bin",
+      false
+    ],
+    [
+      "GET",
+      "models/manifest.json",
+      false
+    ],
+    [
+      "HEAD",
+      "models/ba248527db9bce5d107477b90d4b5b35e1102a19acdc39f85fa573d79283a60a.bin",
+      false
+    ],
+    [
+      "HEAD",
+      "models/92deaa3078fe7b193f29322987172bedae51594b233dc91de442b93869e9a530.bin",
+      false
+    ],
+    [
+      "GET",
+      "models/manifest.json",
+      true
+    ],
+    [
+      "GET",
+      "models/ba248527db9bce5d107477b90d4b5b35e1102a19acdc39f85fa573d79283a60a.bin",
+      true
+    ],
+    [
+      "GET",
+      "models/92deaa3078fe7b193f29322987172bedae51594b233dc91de442b93869e9a530.bin",
+      true
+    ]
+  ],
+  "verifiedPayloadBytes": 310,
+  "nativeFrames": 120000,
+  "master": "f96a0989002847b43c5d37a1e9b3a70f3ed76f995de501b53b03cd2746ef4945",
+  "noRepeatFetch": true
+}

@@ -1,0 +1,126 @@
+{
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch": false,
+  "browser": "158.0.8127.0",
+  "requests": {
+    "entry": 4,
+    "assets": 133,
+    "sw.js": 1,
+    "LICENSE-liquid-glass.txt": 1,
+    "engine.js": 1,
+    "index.html": 1,
+    "licenses": 11,
+    "manifest.webmanifest": 1,
+    "runtime": 55,
+    "vela-192.png": 1,
+    "vela-512.png": 1,
+    "vela-safe-512.png": 1,
+    "vela.svg": 1,
+    "offline-assets.json": 1
+  },
+  "errors": [],
+  "outbound": [],
+  "firstReadyMs": 4167,
+  "fixture": "untrained ONNX / generated 220 Hz single tone",
+  "pausedRestored": true,
+  "offline": true,
+  "firstMsIncludingRestart": 32955,
+  "cancelledWithoutEditsLost": true,
+  "native": [
+    {
+      "file": "native/001.wav",
+      "label": "合成测试信号.wav · Vocal",
+      "sampleRate": 40000,
+      "frames": 120518,
+      "sha256": "17c852e628e1e93b0a01fd8365e6240e30318d369329e3cb55a23e7fa52b256d"
+    },
+    {
+      "file": "native/002.wav",
+      "label": "合成测试信号.wav · Vocal",
+      "sampleRate": 48000,
+      "frames": 128499,
+      "sha256": "7f8d88e14b67ffde80ed1aad073b1d7005d4f33a58390ed24c8671b645285de4"
+    },
+    {
+      "file": "native/003.wav",
+      "label": "合成测试信号.wav · Vocal",
+      "sampleRate": 48000,
+      "frames": 128499,
+      "sha256": "d5d2e4529165f0897b4a2d277a373d9a41f469230a9f56534d5e1112e75560fc"
+    }
+  ],
+  "harmony": {
+    "semitones": 4,
+    "retainedPitchPointsAfterVoiceChange": 1,
+    "includeBacking": false
+  },
+  "mix": {
+    "rate": 48000,
+    "channels": 2,
+    "frames": 268800,
+    "bits": 32,
+    "peak": 0.27393579483032227,
+    "jump": 0.053587060421705246,
+    "clips": 0
+  },
+  "meter": {
+    "lufs": -15.9999999991433,
+    "peak": -11.247024306976957,
+    "truePeak": -11.247024306976957,
+    "clips": 0,
+    "spectrum": [
+      -180,
+      -180,
+      -60.14479481811883,
+      -180,
+      -180,
+      -61.563562837428314,
+      -58.56915064721691,
+      -180,
+      -56.879282314399696,
+      -53.29197317628128,
+      -28.066977494185828,
+      -16.378769960349487,
+      -17.680577630755778,
+      -23.48932943428391,
+      -24.32193505908369,
+      -53.220419486012965,
+      -61.6412847860144,
+      -61.801814486882456,
+      -60.74690165735546,
+      -62.31881735649678,
+      -62.50761718056188,
+      -59.601847910107814,
+      -61.656623890300494,
+      -60.66385734779249,
+      -60.20244207445468,
+      -58.575397152534315,
+      -59.09698365210854,
+      -59.66252679256807,
+      -60.11625763938079,
+      -59.44268295767522,
+      -59.96662654974226,
+      -59.38686219075714,
+      -59.650705902978494,
+      -59.98739867119318,
+      -59.488662432878584,
+      -60.139486718942536,
+      -58.81555662378151,
+      -59.491298490535264,
+      -58.99660701282778,
+      -59.25838551993742
+    ]
+  },
+  "reused": 2,
+  "unchanged": [
+    true,
+    true,
+    false
+  ],
+  "projectBytes": 9050721,
+  "restoreMs": 2689,
+  "restoredSha256": "b632e7d721e045a29054f2f603890d0c7b2490c7bae7f3bb63d5de17fd625fa1"
+}

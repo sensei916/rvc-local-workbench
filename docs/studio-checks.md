@@ -1,3 +1,5 @@
+> 这是原工作台的历史资料。2.0 请先阅读 [使用说明](../README.md)、[授权状态](model-registry.md) 和 [本次验收](acceptance-v2.md)。
+
 # Studio 验收记录
 
 ## 运行方式与范围

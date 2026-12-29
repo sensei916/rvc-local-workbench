@@ -1,0 +1,44 @@
+{
+  "rows": 61,
+  "input": "37e4bc6ab76bb9fac48d75961db8c3cf6219d4460378e4541f6678daad4aec12",
+  "samples": 480057,
+  "rate": 40000,
+  "runs": [
+    {
+      "inspectMs": 1043.5999999996275,
+      "wavMs": 837.8000000002794,
+      "health": {
+        "isSong": false,
+        "songScore": 0.22809917355371903,
+        "peak": 0.15000000596046448,
+        "clipped": false,
+        "noiseFloorDb": -19.488474789985954,
+        "lufs": -20.383948002920178,
+        "bestStartSec": 0.1,
+        "bestEndSec": 10.1
+      },
+      "wavSize": 1920272,
+      "wavHash": "2f156c19f1edc27d7161d12cd265cdce96907040884bb0b48da7bae5d5d6edd6"
+    },
+    {
+      "inspectMs": 766.1999999997206,
+      "wavMs": 268.20000000018626,
+      "health": {
+        "isSong": false,
+        "songScore": 0.22809917355371903,
+        "peak": 0.15000000596046448,
+        "clipped": false,
+        "noiseFloorDb": -19.488474789985954,
+        "lufs": -20.383948002920178,
+        "bestStartSec": 0.1,
+        "bestEndSec": 10.1
+      },
+      "wavSize": 1920272,
+      "wavHash": "2f156c19f1edc27d7161d12cd265cdce96907040884bb0b48da7bae5d5d6edd6"
+    }
+  ],
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+  "syntheticOnnx": "Error: SHA-256 · rmvpe.onnx",
+  "leaks": [],
+  "errors": []
+}

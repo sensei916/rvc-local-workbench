@@ -331,3 +331,78 @@ test('only both known publisher endpoints can verify legacy chunks without pins'
     Reflect.deleteProperty(globalThis, 'location')
   }
 })
+
+test('model preflight does metadata/HEAD only and static bytes prefer the documented direct publisher', async () => {
+  const { defaultMirrors, inspectDownload, publicStatic } = await import('../src/engine/assets/download')
+  const old = globalThis.fetch
+  Object.defineProperty(globalThis, 'location', {
+    value: new URL('https://studio.example/'), configurable: true,
+  })
+  const key = 'fixture.onnx'
+  const bytes = Uint8Array.of(14, 21, 5)
+  const expected = await sha(bytes.buffer)
+  const spec = { chunks: ['models/fixture.bin'], totalSize: bytes.length, sha256: expected }
+  let present = true
+  const calls: Array<{ url: string; method: string }> = []
+  globalThis.fetch = async (s, req) => {
+    const url = String(s), method = req?.method || 'GET'
+    calls.push({ url, method })
+    assert.equal(req?.credentials, 'omit')
+    assert.equal(req?.body, undefined)
+    if (url.endsWith('rvc-models.json')) return Response.json({})
+    if (url.endsWith('manifest.json')) return url.startsWith('https://raw.githubusercontent.com/') ?
+      Response.json({ [key]: spec }) : new Response(null, { status: 404 })
+    if (!present || url.startsWith(publicStatic)) return new Response(null, { status: 404 })
+    return new Response(method === 'HEAD' ? null : bytes, {
+      headers: { 'content-length': String(bytes.length), 'content-type': 'application/octet-stream' },
+    })
+  }
+  try {
+    const detail = await inspectDownload([key], defaultMirrors, {}, {})
+    assert.deepEqual(detail, { keys: [key], bytes: 3, completeSize: true, paired: false })
+    assert.ok(calls.some(c => c.method === 'HEAD' && c.url === publicStatic + 'models/fixture.bin'))
+    assert.ok(!calls.some(c => c.method === 'GET' && c.url.endsWith('.bin')))
+    let accepted = 0
+    calls.length = 0
+    await download([key], defaultMirrors, {}, {}, () => {}, async (_, blob, hash) => {
+      assert.equal(hash, expected)
+      assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes)
+      accepted++
+    })
+    assert.equal(accepted, 1)
+    const requested = calls.filter(c => c.method === 'GET' && c.url.endsWith('.bin'))
+    assert.equal(requested[0].url, publicStatic + 'models/fixture.bin')
+    assert.equal(requested.length, 2)
+    present = false
+    await assert.rejects(inspectDownload([key], defaultMirrors, {}, {}), /MODEL SOURCE NOT PUBLISHED/)
+  } finally {
+    globalThis.fetch = old
+    Reflect.deleteProperty(globalThis, 'location')
+  }
+})
+
+test('reads canonical ASCII PPRI and legacy on-disk headers without bypassing validation', async () => {
+  const { codebook } = await import('../src/engine/pitch')
+  const data = new ArrayBuffer(16 + 256 * 4)
+  const h = new DataView(data)
+  new Uint8Array(data).set(new TextEncoder().encode('PPRI'))
+  h.setUint32(4, 1, true)
+  h.setUint32(8, 1, true)
+  h.setUint32(12, 256, true)
+  h.setFloat32(16, 0.123, true)
+  const canonical = codebook(data)
+  h.setUint32(0, 0x50505249, true)
+  const legacy = codebook(data)
+  assert.deepEqual(legacy, canonical)
+  h.setFloat32(16, NaN, true)
+  assert.throws(() => codebook(data))
+  assert.throws(() => codebook(new ArrayBuffer(2)), /PPRI/)
+})
+
+test('the relative-attention adapter leaves unknown Arona revisions untouched', async () => {
+  const { contextModel } = await import('../src/engine/assets/relative-attention')
+  const original = Uint8Array.of(12, 19, 51, 72)
+  const out = await contextModel('arona.onnx', original.buffer)
+  assert.equal(out.buffer, original.buffer)
+  assert.deepEqual(out, original)
+})

@@ -12,3 +12,8 @@ evidence/
 .env*
 *.log
 __pycache__/
+
+test-results/
+playwright-report/
+
+.download-bench-cache/

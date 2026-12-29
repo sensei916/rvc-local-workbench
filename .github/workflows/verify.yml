@@ -1,0 +1,56 @@
+name: Vela Studio 2.0 verification
+on:
+  push:
+    branches: [studio/resonance-v2]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vela-verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline-workbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PROBES: ${{ runner.temp }}/vela-onnx-fixtures
+      EVIDENCE: ${{ runner.temp }}/vela-evidence
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install development and verification tools
+        run: |
+          npm ci
+          python -m pip install --only-binary=:all: onnx==1.20.1
+          npx --no-install playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+      - name: Verify runtime parts, exact catalog, types and production release
+        run: |
+          npm run build
+          npm test
+      - name: Create disposable contract graphs outside the checkout
+        run: python tests/fixtures.py "$PROBES"
+      - name: Real local adapter, editing and private downloads
+        run: |
+          node tests/studio-browser.mjs
+          node tests/engine-mirror.mjs
+          node tests/studio-inference.mjs
+          node tests/batch-browser.mjs
+      - name: Offline replay, microphone and export checks
+        run: |
+          node tests/pwa-browser.mjs > "$EVIDENCE/formats.json"
+          python tests/verify-codecs.py "$EVIDENCE/formats.json"
+      - name: Confirm tests did not change the release
+        run: |
+          node scripts/release-check.mjs
+          git diff --exit-code

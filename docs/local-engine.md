@@ -1,3 +1,5 @@
+> 这是原工作台的历史资料。2.0 请先阅读 [使用说明](../README.md)、[授权状态](model-registry.md) 和 [本次验收](acceptance-v2.md)。
+
 # Vela 本地引擎接入与验证
 
 下文说明底层 API。新版已通过 [前端契约](../src/contracts/engine.ts) 接入，具体映射与注册逻辑见 [前端接入说明](../INTEGRATION.md)。

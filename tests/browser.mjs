@@ -125,7 +125,7 @@ try {
       )
         errors.push('unexpected network origin')
     })
-    await page.goto('http://127.0.0.1:4386/?rvc')
+    await page.goto('http://127.0.0.1:4386/?classic&rvc')
     await page.waitForSelector('.voice')
     await page.waitForSelector('[data-glass-ready]', { state: 'attached' })
     const result = await page.evaluate(exercise, width > 600)

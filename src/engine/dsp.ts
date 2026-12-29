@@ -6,8 +6,7 @@ export function check(x: PCM) {
   if (!x.length || !x.every(Number.isFinite)) throw Error('PCM')
   return x
 }
-const sinc = (x: number) =>
-  x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)
+const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x))
 export function resample(
   x: PCM,
   from: number,
@@ -49,22 +48,14 @@ export function repair(x: PCM) {
     while (end < x.length && Math.abs(x[end]) >= 0.995) end++
     const w = end - i + 1,
       part = x.subarray(i, end)
-    if (
-      w >= 3 &&
-      w <= 25 &&
-      end + 1 < x.length &&
-      Math.max(...part) - Math.min(...part) <= 0.008
-    ) {
+    if (w >= 3 && w <= 25 && end + 1 < x.length && Math.max(...part) - Math.min(...part) <= 0.008) {
       const a = x[i - 1],
         b = x[end],
         u = clamp(a - x[i - 2], -0.2, 0.2),
         v = clamp(x[end + 1] - b, -0.2, 0.2)
       for (let j = 1; j < w; j++) {
         const t = j / w
-        out[i + j - 1] =
-          a +
-          (b - a) * t * t * (3 - 2 * t) +
-          w * t * (1 - t) * ((1 - t) * u - t * v)
+        out[i + j - 1] = a + (b - a) * t * t * (3 - 2 * t) + w * t * (1 - t) * ((1 - t) * u - t * v)
       }
     }
     i = end - 1
@@ -74,11 +65,7 @@ export function repair(x: PCM) {
     if (
       err(i) > 0.18 &&
       Math.abs(x[i - 1] - x[i + 1]) < Math.max(0.06, 0.35 * err(i)) &&
-      err(i) >
-        8 *
-          Float32Array.from({ length: 31 }, (_, k) =>
-            err(i - 15 + k),
-          ).sort()[15]
+      err(i) > 8 * Float32Array.from({ length: 31 }, (_, k) => err(i - 15 + k)).sort()[15]
     ) {
       out[i] = (x[i - 1] + x[i + 1]) / 2
       i += 2
@@ -114,10 +101,7 @@ export function gate(source: PCM, audio: PCM, rate: number) {
     const start = (i + 18) * hop,
       end = (j - 18) * hop
     for (let k = start; k < end; k++) {
-      let d = Math.min(
-        start ? k - start : Infinity,
-        end === out.length ? Infinity : end - 1 - k,
-      )
+      let d = Math.min(start ? k - start : Infinity, end === out.length ? Infinity : end - 1 - k)
       out[k] *= 0.5 + 0.5 * Math.cos(Math.PI * clamp(d / (hop * 3)))
     }
     i = j
@@ -178,14 +162,11 @@ export function harsh(src: PCM, x: PCM, r: number) {
   let state = 0
   const cuts = excess.map((_, i) => {
     const goal = Math.max(...excess.subarray(i, i + 5))
-    state +=
-      (goal - state) * (1 - Math.exp(-h / r / (goal > state ? 0.01 : 0.12)))
+    state += (goal - state) * (1 - Math.exp(-h / r / (goal > state ? 0.01 : 0.12)))
     return state
   })
   if (!cuts.some((v) => v > 0.5)) return x.slice()
-  return check(
-    x.map((v, i) => v + hf[i] * (amp(-interp(cuts, i / h - 0.5)) - 1)),
-  )
+  return check(x.map((v, i) => v + hf[i] * (amp(-interp(cuts, i / h - 0.5)) - 1)))
 }
 export function finish(src: PCM, x: PCM, r: number, rmsMixRate: number) {
   let out = harsh(src, repair(x), r)
@@ -193,9 +174,7 @@ export function finish(src: PCM, x: PCM, r: number, rmsMixRate: number) {
     const h = r / 4,
       a = levels(src, h),
       b = levels(out, h)
-    const gain = b.map((v, i) =>
-      v < -90 ? 0 : clamp(a[i] - v, -18, 18) * (1 - rmsMixRate),
-    )
+    const gain = b.map((v, i) => (v < -90 ? 0 : clamp(a[i] - v, -18, 18) * (1 - rmsMixRate)))
     out = out.map((v, i) => v * amp(interp(gain, i / h - 0.5)))
   }
   return gate(src, out, r)
@@ -209,11 +188,7 @@ function weighted(x: PCM, r: number) {
   const a = () => [(2 * (k * k - 1)) / d, (1 - k / q + k * k) / d]
   const shelf = biquad(
     x,
-    [
-      (g + (v * k) / q + k * k) / d,
-      (2 * (k * k - g)) / d,
-      (g - (v * k) / q + k * k) / d,
-    ],
+    [(g + (v * k) / q + k * k) / d, (2 * (k * k - g)) / d, (g - (v * k) / q + k * k) / d],
     a(),
   )
   k = Math.tan((Math.PI * 38.13547087602444) / r)
@@ -228,8 +203,7 @@ export function lufs(c: PCM[], r: number) {
   const e = new Float64Array(n)
   for (const x of c) {
     const y = weighted(check(x), r)
-    for (let i = 0; i < n * hop; i++)
-      e[Math.floor(i / hop)] += (y[i] * y[i]) / hop
+    for (let i = 0; i < n * hop; i++) e[Math.floor(i / hop)] += (y[i] * y[i]) / hop
   }
   const db = (x: number) => 10 * Math.log10(x) - 0.691
   const blocks = e
@@ -243,10 +217,7 @@ export function lufs(c: PCM[], r: number) {
 }
 // Symmetric 4x polyphase interpolation, evaluated at the original time origin.
 const taps = [0.25, 0.5, 0.75].map((p) => {
-  let h = Float64Array.from(
-    { length: 32 },
-    (_, i) => sinc(i - 15 - p) * sinc((i - 15 - p) / 16),
-  )
+  let h = Float64Array.from({ length: 32 }, (_, i) => sinc(i - 15 - p) * sinc((i - 15 - p) / 16))
   let s = h.reduce((a, v) => a + v, 0)
   return h.map((v) => v / s)
 })
@@ -254,14 +225,29 @@ function peaks(c: PCM[]) {
   const p = new Float32Array(c[0].length)
   for (const x of c) {
     if (check(x).length !== p.length) throw Error('LENGTH')
+    // The three phases share one source read. Each sum keeps the original
+    // tap order, including the original zero padding at signal boundaries.
+    const [a, b, c] = taps
     for (let i = 0; i < p.length; i++) {
-      let hi = Math.max(p[i], Math.abs(x[i]))
-      for (const h of taps) {
-        let y = 0
-        for (let j = 0; j < 32; j++) y += h[j] * (x[i - 15 + j] ?? 0)
-        hi = Math.max(hi, Math.abs(y))
+      let v0 = 0,
+        v1 = 0,
+        v2 = 0
+      if (i >= 15 && i + 16 < p.length) {
+        for (let k = 0; k < 32; k++) {
+          const sample = x[i - 15 + k]
+          v0 += a[k] * sample
+          v1 += b[k] * sample
+          v2 += c[k] * sample
+        }
+      } else {
+        for (let k = 0; k < 32; k++) {
+          const sample = x[i - 15 + k] ?? 0
+          v0 += a[k] * sample
+          v1 += b[k] * sample
+          v2 += c[k] * sample
+        }
       }
-      p[i] = hi
+      p[i] = Math.max(p[i], Math.abs(x[i]), Math.abs(v0), Math.abs(v1), Math.abs(v2))
     }
   }
   return check(p)
@@ -292,18 +278,10 @@ export function master(c: PCM[], r: number, ref?: PCM[]) {
   const target = ref ? lufs(ref, r) : null
   let out = c
   for (let i = 0; i < 4; i++) {
-    const delta =
-      target === null || target === -70
-        ? 0
-        : clamp(target - lufs(out, r), -36, 36)
+    const delta = target === null || target === -70 ? 0 : clamp(target - lufs(out, r), -36, 36)
     const gain = amp(delta)
     out = limit(gain === 1 ? out : out.map((x) => x.map((v) => v * gain)), r)
-    if (
-      target === null ||
-      target === -70 ||
-      Math.abs(lufs(out, r) - target) < 0.0015
-    )
-      break
+    if (target === null || target === -70 || Math.abs(lufs(out, r) - target) < 0.0015) break
   }
   if (peak(out) > amp(-1)) throw Error('LIMITER')
   return out

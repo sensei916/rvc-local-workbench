@@ -1,0 +1,164 @@
+{
+  "method": "Independent autocorrelation (80 ms, 50 ms hop, 80-490 Hz), FFmpeg ebur128 true-peak. Untrained, synthetic ONNX probes only. No listening evaluation or trained voice conclusion.",
+  "short": {
+    "file": "comparison",
+    "rate": 40000,
+    "frames": 480057,
+    "seconds": 12.001425,
+    "channels": 1,
+    "floatBits": 32,
+    "pcmSha256": "58735e873e3730ea6101580a23b3ecdd1c7b1a1ad053f3dcbb52c0988916905d",
+    "wavSha256": "8a29f0f55b48538d0843b42a7d9374464056be3738e900f2895bf104141b7756",
+    "finite": true,
+    "fullScaleClips": 0,
+    "peak": 0.17228876054286957,
+    "maxAdjacentSampleDelta": 0.03355909138917923,
+    "windowsF0": 239,
+    "p10MedianP90Hz": [
+      220.09,
+      220.14,
+      220.181
+    ],
+    "ffmpegLUFS": -20.4,
+    "ffmpegTruePeakDbTP": -15.3,
+    "overlapChecks": [
+      {
+        "begin": 3.6,
+        "end": 4.0,
+        "rms": 0.1059408,
+        "maxDelta": 0.0277616
+      },
+      {
+        "begin": 7.2,
+        "end": 7.6,
+        "rms": 0.1059014,
+        "maxDelta": 0.027194
+      },
+      {
+        "begin": 10.8,
+        "end": 11.2,
+        "rms": 0.1059662,
+        "maxDelta": 0.0266843
+      }
+    ]
+  },
+  "extended": {
+    "file": "cross-window",
+    "rate": 40000,
+    "frames": 1800057,
+    "seconds": 45.001425,
+    "channels": 1,
+    "floatBits": 32,
+    "pcmSha256": "a0f7dd535a656c7902911907cdc88ed99dbcc8920d1498af1d9cf97163547075",
+    "wavSha256": "89f355f521f40c668c78c67b21914c35f8f0eaf1f22f5b0bc0421e0fb4cb856d",
+    "finite": true,
+    "fullScaleClips": 0,
+    "peak": 0.17227227985858917,
+    "maxAdjacentSampleDelta": 0.03430863842368126,
+    "windowsF0": 899,
+    "p10MedianP90Hz": [
+      220.086,
+      220.134,
+      220.18
+    ],
+    "ffmpegLUFS": -20.4,
+    "ffmpegTruePeakDbTP": -15.3,
+    "overlapChecks": [
+      {
+        "begin": 3.6,
+        "end": 4.0,
+        "rms": 0.1059307,
+        "maxDelta": 0.027759
+      },
+      {
+        "begin": 7.2,
+        "end": 7.6,
+        "rms": 0.1058913,
+        "maxDelta": 0.0271914
+      },
+      {
+        "begin": 10.8,
+        "end": 11.2,
+        "rms": 0.1059561,
+        "maxDelta": 0.0266817
+      },
+      {
+        "begin": 14.4,
+        "end": 14.8,
+        "rms": 0.1059346,
+        "maxDelta": 0.0318373
+      },
+      {
+        "begin": 18.0,
+        "end": 18.4,
+        "rms": 0.1058797,
+        "maxDelta": 0.0287465
+      },
+      {
+        "begin": 21.6,
+        "end": 22.0,
+        "rms": 0.1059835,
+        "maxDelta": 0.0279029
+      },
+      {
+        "begin": 25.2,
+        "end": 25.6,
+        "rms": 0.1058845,
+        "maxDelta": 0.0294999
+      },
+      {
+        "begin": 28.8,
+        "end": 29.2,
+        "rms": 0.1059412,
+        "maxDelta": 0.0299877
+      },
+      {
+        "begin": 32.4,
+        "end": 32.8,
+        "rms": 0.1059238,
+        "maxDelta": 0.0280561
+      },
+      {
+        "begin": 36.0,
+        "end": 36.4,
+        "rms": 0.105935,
+        "maxDelta": 0.0309438
+      },
+      {
+        "begin": 39.6,
+        "end": 40.0,
+        "rms": 0.1059116,
+        "maxDelta": 0.0280607
+      },
+      {
+        "begin": 43.2,
+        "end": 43.6,
+        "rms": 0.1059687,
+        "maxDelta": 0.0278442
+      }
+    ]
+  },
+  "arranged": {
+    "file": "probes-wav",
+    "rate": 48000,
+    "frames": 268800,
+    "seconds": 5.6,
+    "channels": 2,
+    "floatBits": 32,
+    "pcmSha256": "6259c9a301525bbb935da7a45d22b9fc10de4dcf00e427694a9d4e6b3044609a",
+    "wavSha256": "862614c20070db47f6549baf0c10d784ef3a8eda70c05d77825d509e2e0c17cc",
+    "finite": true,
+    "fullScaleClips": 0,
+    "peak": 0.27393579483032227,
+    "maxAdjacentSampleDelta": 0.053587060421705246,
+    "windowsF0": 111,
+    "p10MedianP90Hz": [
+      108.417,
+      220.083,
+      220.165
+    ],
+    "ffmpegLUFS": -16.0,
+    "ffmpegTruePeakDbTP": -11.2,
+    "overlapChecks": []
+  }
+}

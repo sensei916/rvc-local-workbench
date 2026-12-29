@@ -187,11 +187,14 @@ export function decodePitch(
   return { f0: check(f0), conf }
 }
 export function codebook(raw: ArrayBuffer) {
+  if (raw.byteLength < 16) throw Error('PPRI')
   const v = new DataView(raw),
     n = v.getUint32(8, true),
     d = v.getUint32(12, true)
   if (
-    v.getUint32(0) !== 0x50505249 ||
+    // Publisher writes ASCII PPRI. Older Vela exports wrote the integer in
+    // little endian. Both spellings have the same versioned binary payload.
+    (v.getUint32(0, false) !== 0x50505249 && v.getUint32(0, true) !== 0x50505249) ||
     v.getUint32(4, true) !== 1 ||
     n < 1 ||
     n > 1024 ||

@@ -1,0 +1,255 @@
+/* Vela motion: response (fast), continuity (selection), arrival (surface).
+   Input, waveforms, sliders and numerical values stay connected to the finger. */
+:root {
+  --motion-quick: 130ms;
+  --motion-state: 210ms;
+  --motion-surface: 280ms;
+  --motion-close: 180ms;
+  --motion-glide: cubic-bezier(0.22, 0.72, 0.24, 1);
+  --motion-dismiss: cubic-bezier(0.38, 0, 0.7, 0.27);
+}
+
+.inputPane,
+.motionPresence {
+  display: contents;
+}
+.motionValue {
+  display: inline-block;
+}
+.motionIcon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.pick .motionValue {
+  min-width: 0;
+}
+.voiceGrid {
+  position: relative;
+}
+.chosen {
+  opacity: 0;
+  scale: 0.82;
+  pointer-events: none;
+}
+.voice[data-selected="true"] .chosen {
+  opacity: 1;
+  scale: 1;
+}
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.confirmBox {
+  display: grid;
+  gap: 9px;
+  background: var(--bed);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 12px;
+}
+.confirmBox .line {
+  justify-content: flex-end;
+}
+.confirmBox .line > button {
+  min-height: 34px;
+  padding-inline: 10px;
+}
+.taskTrack {
+  height: 5px;
+  border-radius: 99px;
+  overflow: hidden;
+  margin-top: 8px;
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+.taskTrack i {
+  height: 100%;
+  display: block;
+  border-radius: inherit;
+  background: #569cff;
+  transform-origin: left;
+}
+.taskTrack[data-indeterminate] i {
+  width: 34%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes vela-arrive {
+    from {
+      opacity: 0.42;
+      translate: 0 7px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+  @keyframes vela-dismiss {
+    to {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+  @keyframes vela-sheet-show {
+    from {
+      opacity: 0;
+      translate: 0 12px;
+      scale: 0.978;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+      scale: 1;
+    }
+  }
+  @keyframes vela-sheet-hide {
+    to {
+      opacity: 0;
+      translate: 0 7px;
+      scale: 0.988;
+    }
+  }
+  @keyframes vela-backdrop-show {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes vela-backdrop-hide {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes vela-progress-pulse {
+    0% {
+      translate: -48% 0;
+      opacity: 0.58;
+    }
+    50% {
+      opacity: 1;
+    }
+    100% {
+      translate: 275% 0;
+      opacity: 0.58;
+    }
+  }
+  .motion-enter,
+  .inputPane-enter > * {
+    animation: vela-arrive var(--motion-state) var(--motion-glide) both;
+  }
+  .inputPane-enter > .samples {
+    animation-delay: 28ms;
+  }
+  .motionPresence[data-leaving] > * {
+    pointer-events: none;
+    animation: vela-dismiss 145ms var(--motion-dismiss) both;
+  }
+  .studioSheet[open] {
+    animation: vela-sheet-show var(--motion-surface) var(--motion-glide) both;
+  }
+  .studioSheet[open]::backdrop {
+    animation: vela-backdrop-show var(--motion-state) ease-out both;
+  }
+  .studioSheet[open][data-closing] {
+    pointer-events: none;
+    animation: vela-sheet-hide var(--motion-close) var(--motion-dismiss) both;
+  }
+  .studioSheet[open][data-closing]::backdrop {
+    animation: vela-backdrop-hide var(--motion-close) ease-in both;
+  }
+  /* Only card content enters when routing inside an open sheet; the shell is stable. */
+  .studioSheet .sheetBody {
+    animation: vela-arrive var(--motion-state) var(--motion-glide) both;
+  }
+
+  .app button:not([data-glass-host]),
+  .pick,
+  .file,
+  .search,
+  .chosen,
+  .checks label,
+  .voice,
+  .rail,
+  .caption .dot,
+  .timbre,
+  .readout,
+  .historyRow,
+  .typebox :is(textarea, select),
+  .sheet :is(input, select) {
+    transition:
+      opacity var(--motion-quick) ease-out,
+      color var(--motion-quick) ease-out,
+      background-color var(--motion-state) var(--motion-glide),
+      border-color var(--motion-state) var(--motion-glide),
+      outline-color var(--motion-quick) ease-out,
+      scale var(--motion-quick) var(--motion-glide);
+  }
+  .voice {
+    transition-property:
+      color, background-color, border-color, opacity, transform;
+  }
+  .expand svg {
+    transition: transform var(--motion-state) var(--motion-glide);
+  }
+  .app button:not([data-glass-host]):not(:disabled):active {
+    scale: 0.981;
+  }
+  .app :is(.hear, .heart, .topicon):not(:disabled):active {
+    scale: 0.91;
+  }
+  .app button:focus-visible {
+    outline-color: #429cff;
+  }
+  .checks label:focus-within {
+    background-color: var(--soft);
+    border-radius: 8px;
+  }
+  .taskTrack i {
+    transition: transform var(--motion-state) var(--motion-glide);
+  }
+  .taskTrack[data-indeterminate] i {
+    animation: vela-progress-pulse 1.5s cubic-bezier(0.45, 0, 0.55, 1) infinite
+      both;
+  }
+
+  /* The platform owns native picker popups and file/mic prompts. Animate their
+     in-page anchors and selected values, not a visual duplicate of the picker. */
+  .pick:focus-within,
+  .file:focus-within {
+    background-color: var(--soft);
+  }
+
+  ::view-transition {
+    pointer-events: none;
+  }
+  ::view-transition-group(root) {
+    animation-duration: var(--motion-state);
+    animation-timing-function: var(--motion-glide);
+  }
+  ::view-transition-old(root) {
+    animation-duration: var(--motion-state);
+  }
+  ::view-transition-new(root) {
+    animation-duration: var(--motion-state);
+  }
+
+  @media (max-width: 920px) {
+    .library .voiceGrid {
+      --motion-shelf: 60px;
+      flex: 0 0 auto;
+      height: var(--motion-shelf);
+      transition: height var(--motion-surface) var(--motion-glide);
+    }
+    .library.expanded .voiceGrid {
+      flex: 0 0 auto;
+      height: min(42dvh, calc(var(--motion-voice-count) * 72px + 4px));
+    }
+  }
+}
+
+@media (max-width: 580px) and (prefers-reduced-motion: no-preference) {
+  .library .voiceGrid {
+    --motion-shelf: 55px;
+  }
+}

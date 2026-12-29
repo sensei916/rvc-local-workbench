@@ -1,14 +1,22 @@
 {
   "name": "rvc-local-workbench",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build && node tests/audit.mjs",
+    "build": "npm run verify:runtime && tsc --noEmit && vite build && npm run package:site",
     "dev": "vite",
     "test": "node --import tsx --test tests/*.test.ts",
     "preview": "vite preview",
-    "browser": "node tests/browser.mjs"
+    "browser": "node tests/browser.mjs",
+    "verify:runtime": "node scripts/verify-runtime.mjs && node --import tsx scripts/registry.ts --check",
+    "package:site": "node scripts/package-site.mjs && node tests/audit.mjs && node scripts/release-check.mjs",
+    "test:ui": "node tests/studio-browser.mjs",
+    "test:engine": "node tests/engine-browser.mjs",
+    "test:offline": "node tests/pwa-browser.mjs",
+    "test:flow": "node tests/engine-mirror.mjs && node tests/studio-inference.mjs && node tests/batch-browser.mjs",
+    "test:types": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
+    "package:local": "node scripts/launchers.mjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
@@ -17,6 +25,7 @@
     "fft.js": "^4.0.4",
     "idb": "^8.0.4",
     "lucide-react": "^1.94.0",
+    "mediabunny": "1.66.8",
     "onnxruntime-web": "^1.23.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

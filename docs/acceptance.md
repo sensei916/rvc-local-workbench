@@ -1,3 +1,5 @@
+> 这是原工作台的历史资料。2.0 请先阅读 [使用说明](../README.md)、[授权状态](model-registry.md) 和 [本次验收](acceptance-v2.md)。
+
 > **旧版本记录**　新版界面、静态镜像策略与本次验证见 [Studio 验收](studio-checks.md) 和 [接入说明](../INTEGRATION.md)。
 
 # Vela 验收记录

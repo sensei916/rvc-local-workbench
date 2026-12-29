@@ -1,4 +1,4 @@
-import { useState, useContext } from 'react'
+import { useState, useContext, useRef, type CSSProperties } from 'react'
 import {
   Search,
   SlidersHorizontal,
@@ -13,6 +13,7 @@ import {
 import type { Voice } from '../../contracts/engine'
 import { English, useT, groups } from '../../i18n'
 import { Layer } from '../glass'
+import { MotionValue, Presence, useVoiceMotion } from './motion'
 export function Timbre({ voice }: { voice: Voice }) {
   const seed = Array.from(voice.id).reduce((s, k) => s + k.charCodeAt(0), 0)
   const hue = [217, 156, 23, 334, 190, 356, 244, 44, 175][seed % 9]
@@ -84,6 +85,8 @@ export function Library({
       (!group || v.group === group) &&
       (!list || collections.find((c) => c.name === list)?.ids.includes(v.id)),
   )
+  const grid = useRef<HTMLDivElement>(null)
+  useVoiceMotion(grid, JSON.stringify([wide, group, list, visible.map((voice) => voice.id)]))
   const name = (v: Voice) => (en ? v.en : v.zh)
   return (
     <aside
@@ -92,7 +95,7 @@ export function Library({
     >
       <div className="libHead">
         <h2>
-          {t('声线库', 'Voices')} <small>{visible.length}</small>
+          {t('声线库', 'Voices')} <small><MotionValue value={visible.length}>{visible.length}</MotionValue></small>
         </h2>
         <button
           className="link"
@@ -101,12 +104,12 @@ export function Library({
           onClick={comparison}
         >
           <AudioLines />
-          {compare ? t('退出对比', 'End comparison') : t('对比试听', 'Compare')}
+          <MotionValue value={compare}>{compare ? t('退出对比', 'End comparison') : t('对比试听', 'Compare')}</MotionValue>
         </button>
       </div>
       <div className="find">
         <label data-glass-host="" className="search">
-          <Layer still />
+          <Layer clear still />
           <Search />
           <input
             type="search"
@@ -122,7 +125,7 @@ export function Library({
           className="filter"
           onClick={manage}
         >
-          <Layer />
+          <Layer clear />
           <SlidersHorizontal />
         </button>
       </div>
@@ -147,13 +150,13 @@ export function Library({
           {t('收藏', 'Saved')}
         </button>
         <label className="pick" data-active={!!group}>
-          <span>
+          <MotionValue value={group}>
             {group
               ? en
                 ? (groups[group] ?? group)
                 : group
               : t('学园', 'School')}
-          </span>
+          </MotionValue>
           <ChevronDown />
           <select
             aria-label={t('学园', 'School')}
@@ -172,7 +175,7 @@ export function Library({
           </select>
         </label>
         <label className="pick" data-active={!!list && list !== '♥'}>
-          <span>{list && list !== '♥' ? list : t('合集', 'Lists')}</span>
+          <MotionValue value={list}>{list && list !== '♥' ? list : t('合集', 'Lists')}</MotionValue>
           <ChevronDown />
           <select
             aria-label={t('合集筛选', 'Filter lists')}
@@ -196,8 +199,9 @@ export function Library({
           </select>
         </label>
       </div>
+      <Presence on={compare}>
       {compare && (
-        <p className="compareNote">
+        <p className="compareNote motion-enter">
           {t(
             '选 2–3 个声线，用同一段声音对比',
             'Choose 2–3 voices for the same clip',
@@ -205,11 +209,12 @@ export function Library({
           · {compared.length}/3
         </p>
       )}
-      <div className="voiceGrid" key={group + '_' + list + query}>
+      </Presence>
+      <div className="voiceGrid" ref={grid} style={{ '--motion-voice-count': Math.max(1, visible.length) } as CSSProperties}>
         {visible.map((v) => {
           const active = compare ? compared.includes(v.id) : id === v.id
           return (
-            <article key={v.id} data-selected={active} className="voice">
+            <article key={v.id} data-motion-voice={v.id} data-selected={active} className="voice">
               <button
                 className="portrait"
                 aria-label={name(v)}
@@ -228,11 +233,9 @@ export function Library({
                     {v.center ? ' · ' + v.center + ' Hz' : ''}
                   </small>
                 </span>
-                {active && (
-                  <i className="chosen">
-                    {compare ? 'ABC'[compared.indexOf(v.id)] : <Check />}
-                  </i>
-                )}
+                <i className="chosen" aria-hidden="true">
+                  {compare && active ? 'ABC'[compared.indexOf(v.id)] : <Check />}
+                </i>
               </button>
               <button
                 className="hear"
@@ -240,11 +243,9 @@ export function Library({
                 title={t('试听 3 秒', 'Play 3 seconds') + ' · ' + name(v)}
                 onClick={() => preview(v)}
               >
-                {sounding === v.id ? (
-                  <Square fill="currentColor" />
-                ) : (
-                  <Play fill="currentColor" />
-                )}
+                <MotionValue value={sounding === v.id} className="motionIcon" decorative>
+                  {sounding === v.id ? <Square fill="currentColor" /> : <Play fill="currentColor" />}
+                </MotionValue>
               </button>
               <button
                 className="heart"
@@ -259,7 +260,7 @@ export function Library({
         })}
         {!visible.length && (
           <button
-            className="empty"
+            className="empty motion-enter"
             onClick={() => {
               search('')
               filter('')
@@ -270,7 +271,7 @@ export function Library({
           </button>
         )}
       </div>
-      <button className="expand" onClick={() => expand(!wide)}>
+      <button className="expand" aria-expanded={wide} onClick={() => expand(!wide)}>
         {wide
           ? t('收起声线库', 'Collapse')
           : t('展开全部声线', 'Browse all voices')}

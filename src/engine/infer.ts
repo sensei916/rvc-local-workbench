@@ -1,17 +1,14 @@
+import { memo, backend, fingerprint } from './runtime/intermediates'
+import { SessionPool } from './runtime/session-pool'
+import { signalHash } from '../projects/store'
+import { contextModel } from './assets/relative-attention'
+import { publisherVoiceModels } from './assets/publisher-voice-models'
+import { unpack } from './packed'
 import { parameters, inspect, advice, type Scene } from './analysis/doctor'
 import * as ort from 'onnxruntime-web'
+import type { Access } from './assets/authorization'
 import { join, overlap, context, windows } from './windows'
-import {
-  check,
-  finish,
-  repair,
-  limit,
-  master,
-  mono,
-  resample,
-  type PCM,
-  type Track,
-} from './dsp'
+import { check, finish, repair, limit, master, mono, resample, type PCM, type Track } from './dsp'
 import {
   octaves,
   mel,
@@ -24,7 +21,7 @@ import {
 } from './pitch'
 import { separate } from './mdx'
 import {
-  prepare,
+  prepareApproved,
   modelKey,
   bookKey,
   local,
@@ -56,50 +53,70 @@ async function run(s: Net, feeds: Feeds) {
     if (t.type !== 'float32') throw Error('FLOAT32')
     return { data: check(((await t.getData()) as PCM).slice()), dims: t.dims }
   } finally {
-    for (const t of new Set([
-      ...Object.values(feeds),
-      ...Object.values(result),
-    ]))
-      t.dispose()
+    for (const t of new Set([...Object.values(feeds), ...Object.values(result)])) t.dispose()
   }
+}
+let configured: Promise<void> | undefined
+let root = ''
+const memory = (globalThis.navigator as Navigator & { deviceMemory?: number })?.deviceMemory ?? 4
+const retained = new SessionPool<Net>(
+  memory < 4 ? 0 : 2,
+  (memory < 4 ? 0 : memory < 8 ? 240 : 384) * 1024 * 1024,
+)
+const runtimes = new WeakMap<Net, string>()
+const threads = globalThis.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 4) : 1
+async function configure() {
+  ort.env.wasm.wasmPaths = root
+  ort.env.wasm.numThreads = threads
+  ort.env.wasm.wasmBinary = await unpack(root, 'wasm')
 }
 async function session<T>(
   key: string,
   gpu: boolean,
   report: Progress,
   work: (s: Net) => Promise<T>,
+  access: Access,
 ) {
-  const bytes = await local(key)
+  const hash = access.hashes[key]
+  if (!hash) throw Error('UNAUTHORIZED · ' + key)
+  await (configured ??= configure())
   for (const provider of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
-    let s: Net | undefined
+    const name = provider === 'webgpu' ? 'WebGPU' : 'WASM SIMD × ' + threads
+    const keyId = [key, hash, provider, threads].join(':')
     try {
-      s = await ort.InferenceSession.create(new Uint8Array(bytes), {
-        executionProviders: [provider],
-        graphOptimizationLevel: 'all',
-      })
-      report(
-        'backend',
-        0,
-        provider === 'webgpu'
-          ? 'WebGPU'
-          : 'WASM SIMD × ' + ort.env.wasm.numThreads,
+      return await retained.use(
+        keyId,
+        access.sizes?.[key] ?? 180 * 1024 * 1024,
+        async () => {
+          const original = await local(key, access)
+          const bytes = await contextModel(key, original)
+          return ort.InferenceSession.create(bytes, {
+            executionProviders: [provider],
+            graphOptimizationLevel: 'all',
+          })
+        },
+        async (net) => {
+          runtimes.set(net, provider === 'webgpu' ? 'WebGPU/f32' : backend(threads))
+          report('backend', 0, name)
+          return await work(net)
+        },
       )
-      return await work(s)
     } catch (e) {
-      if (provider === 'wasm')
-        throw new Error(key + ' · ' + String(e).slice(0, 185))
-    } finally {
-      await s?.release()
+      if (provider === 'webgpu') {
+        report('backend', 0, 'WebGPU → WASM · ' + key + ' · ' + String(e).slice(0, 90))
+      } else {
+        const detail = String(e).slice(0, 185)
+        if (Object.hasOwn(publisherVoiceModels, key))
+          throw Error('PUBLISHER RVC INFERENCE · ' + key + ' · ' + detail)
+        throw Error(key + ' · ' + detail)
+      }
     }
   }
   throw Error(key)
 }
 function part(x: PCM, start: number, n: number) {
   const a = new Float32Array(n)
-  a.set(
-    x.subarray(Math.max(0, start), Math.min(x.length, start + n)),
-    Math.max(0, -start),
-  )
+  a.set(x.subarray(Math.max(0, start), Math.min(x.length, start + n)), Math.max(0, -start))
   return a
 }
 async function pitch(s: Net, x: PCM, report: Progress) {
@@ -112,10 +129,7 @@ async function pitch(s: Net, x: PCM, report: Progress) {
       raw = s.inputNames[0] === 'waveform'
     const z = raw ? a : mel(a)
     const out = await run(s, {
-      [s.inputNames[0]]: float(
-        z,
-        raw ? [1, a.length] : [1, 128, z.length / 128],
-      ),
+      [s.inputNames[0]]: float(z, raw ? [1, a.length] : [1, 128, z.length / 128]),
       threshold: float(Float32Array.of(0.03), [1]),
       sr: ints([16000]),
       sample_rate: ints([16000]),
@@ -130,20 +144,14 @@ async function pitch(s: Net, x: PCM, report: Progress) {
 async function content(s: Net, x: PCM, d: number) {
   const name = s.inputNames[0],
     rank = s.inputMetadata?.[0]
-  let shape =
-    rank?.isTensor && rank.shape.length === 3 ? [1, 1, x.length] : [1, x.length]
+  let shape = rank?.isTensor && rank.shape.length === 3 ? [1, 1, x.length] : [1, x.length]
   const { data, dims } = await run(s, {
     [name]: float(x, shape),
-    padding_mask: new ort.Tensor('bool', new Uint8Array(x.length), [
-      1,
-      x.length,
-    ]),
+    padding_mask: new ort.Tensor('bool', new Uint8Array(x.length), [1, x.length]),
     output_layer: ints([d === 768 ? 12 : 9]),
   })
   if (dims.length !== 3 || !dims.includes(d)) throw Error('HuBERT DIM')
-  return dims[2] === d
-    ? data
-    : data.map((_, i) => data[(i % d) * dims[2] + Math.floor(i / d)])
+  return dims[2] === d ? data : data.map((_, i) => data[(i % d) * dims[2] + Math.floor(i / d)])
 }
 // Absolute offsets keep the random field and excitation continuous across windows.
 function uniform(i: number, salt: number) {
@@ -153,8 +161,7 @@ function uniform(i: number, salt: number) {
 }
 function gaussian(i: number, salt: number) {
   return (
-    Math.sqrt(-2 * Math.log(uniform(i, salt))) *
-    Math.cos(2 * Math.PI * uniform(i, salt + 90433))
+    Math.sqrt(-2 * Math.log(uniform(i, salt))) * Math.cos(2 * Math.PI * uniform(i, salt + 90433))
   )
 }
 function feeds(
@@ -171,9 +178,7 @@ function feeds(
     { length: n * 192 },
     (_, i) => gaussian((i % n) + start, 1009 + Math.floor(i / n)) * v.noise,
   )
-  const noise = Float32Array.from({ length: n * upp }, (_, i) =>
-    gaussian(start * upp + i, 74417),
-  )
+  const noise = Float32Array.from({ length: n * upp }, (_, i) => gaussian(start * upp + i, 74417))
   const excitation = noise.map((z, i) => {
     const frame = Math.floor(i / upp),
       f = hz[frame],
@@ -183,10 +188,7 @@ function feeds(
   const min = Math.log1p(50 / 700),
     span = Math.log1p(1100 / 700) - min
   const pitch = hz.map((f) =>
-    Math.max(
-      1,
-      Math.min(255, Math.round(1 + (254 * (Math.log1p(f / 700) - min)) / span)),
-    ),
+    Math.max(1, Math.min(255, Math.round(1 + (254 * (Math.log1p(f / 700) - min)) / span))),
   )
   const f0 = float(hz, [1, n]),
     shape = [1, noise.length, 1]
@@ -211,75 +213,121 @@ async function voice(
   o: Controls,
   gpu: boolean,
   report: Progress,
+  access: Access,
+  automation: { steps?: Float32Array; offset: number },
   cache?: Map<number, PCM>,
 ) {
-  const book = codebook(await local(bookKey(v))),
+  const book = codebook(await local(bookKey(v), access)),
     d = book.d
   const ctrl = adapt(hz, o),
     phase = new Float64Array(hz.length + 1)
-  for (let i = 0; i < hz.length; i++)
-    phase[i + 1] = (phase[i] + ctrl.f0[i] / 100) % 1
+  if (automation.steps?.length) {
+    const steps = automation.steps
+    if (!steps.every((s) => Number.isFinite(s) && Math.abs(s) <= 14)) throw Error('PITCH CURVE')
+    for (let i = 0; i < hz.length; i++) {
+      const delta = steps[Math.max(0, Math.min(steps.length - 1, i - automation.offset))]
+      if (ctrl.f0[i] && delta)
+        ctrl.f0[i] = Math.min(1600, Math.max(30, ctrl.f0[i] * 2 ** (delta / 12)))
+    }
+  }
+  for (let i = 0; i < hz.length; i++) phase[i + 1] = (phase[i] + ctrl.f0[i] / 100) % 1
   const upp = v.rate / 100
 
-  if (d !== (v.encoder === 'hubert-v1.onnx' ? 256 : 768))
-    throw Error('PPRI DIM')
-  const extract = (net: Net, start: number, n: number) => {
+  if (d !== (v.encoder === 'hubert-v1.onnx' ? 256 : 768)) throw Error('PPRI DIM')
+  const extract = async (net: Net, start: number, n: number) => {
+    const input = part(x, start * 160, n * 160 + 320)
     report('features', 0, v.encoder)
-    return content(net, part(x, start * 160, n * 160 + 320), d)
+    const make = () => content(net, input, d)
+    if (gpu) return make()
+    return memo(
+      'hubert',
+      [runtimes.get(net), 16000, await fingerprint(input), v.encoder, access.hashes[v.encoder], d],
+      make,
+      () => report('resume', 0, 'HuBERT · ' + start),
+    )
   }
   if (cache && !cache.size) {
-    await session(v.encoder, gpu, report, async (net) => {
-      for (const { pos, start, n } of windows(hz.length))
-        cache.set(pos, await extract(net, start, n))
-    })
+    await session(
+      v.encoder,
+      gpu,
+      report,
+      async (net) => {
+        for (const { pos, start, n } of windows(hz.length))
+          cache.set(pos, await extract(net, start, n))
+      },
+      access,
+    )
   }
   const synth = (hubert?: Net) =>
-    session(modelKey(v), gpu, report, async (rvc) => {
-      if (
-        !v.id.startsWith('local-') &&
-        !rvc.inputNames.includes('source_excitation')
-      )
-        throw Error('explicit-source-v1')
-      const y = new Float32Array(source.length)
-      for (const { pos, count, start, n } of windows(hz.length)) {
-        const features = cache?.get(pos) ?? (await extract(hubert!, start, n))
-        if (features.length / d < Math.floor(n / 2) - 1)
-          throw Error('HuBERT LENGTH')
-        const phone = new Float32Array(n * d)
-        for (let i = 0; i < n; i += 2) {
-          const offset = Math.min(features.length - d, (i / 2) * d),
-            query = features.subarray(offset, offset + d)
-          const nearest = safeNeighbor(query, book)
-          for (let j = i; j < Math.min(i + 2, n); j++) {
-            const id = Math.max(0, Math.min(hz.length - 1, start + j))
-            const mix =
-              ctrl.index[id] *
-              (hz[id] || ctrl.protect[id] >= 0.5 ? 1 : ctrl.protect[id])
-            for (let k = 0; k < d; k++)
-              phone[j * d + k] = query[k] + mix * (nearest[k] - query[k])
+    session(
+      modelKey(v),
+      gpu,
+      report,
+      async (rvc) => {
+        if (!v.id.startsWith('local-') && !rvc.inputNames.includes('source_excitation'))
+          throw Error('explicit-source-v1')
+        const y = new Float32Array(source.length)
+        for (const { pos, count, start, n } of windows(hz.length)) {
+          const features = cache?.get(pos) ?? (await extract(hubert!, start, n))
+          if (features.length / d < Math.floor(n / 2) - 1) throw Error('HuBERT LENGTH')
+          const phone = new Float32Array(n * d)
+          for (let i = 0; i < n; i += 2) {
+            const offset = Math.min(features.length - d, (i / 2) * d),
+              query = features.subarray(offset, offset + d)
+            const nearest = safeNeighbor(query, book)
+            for (let j = i; j < Math.min(i + 2, n); j++) {
+              const id = Math.max(0, Math.min(hz.length - 1, start + j))
+              const mix =
+                ctrl.index[id] * (hz[id] || ctrl.protect[id] >= 0.5 ? 1 : ctrl.protect[id])
+              for (let k = 0; k < d; k++)
+                phone[j * d + k] = query[k] + mix * (nearest[k] - query[k])
+            }
           }
+          // Phone content includes PPRI retrieval and protection. Excitation uses
+          // absolute start and accumulated phase, not just the local pitch curve.
+          const f0 = part(ctrl.f0, start, n)
+          const make = async () => (await run(rvc, feeds(phone, d, start, f0, phase, v))).data
+          const data = gpu
+            ? await make()
+            : await memo(
+                'window',
+                [
+                  runtimes.get(rvc),
+                  v.id,
+                  v.hash,
+                  access.hashes[bookKey(v)],
+                  access.hashes[v.encoder],
+                  access.hashes[rm],
+                  n,
+                  d,
+                  start,
+                  v.rate,
+                  v.noise,
+                  await fingerprint(phone),
+                  await fingerprint(f0),
+                  await fingerprint(
+                    phase.subarray(Math.max(0, start), Math.min(phase.length, start + n)),
+                  ),
+                ],
+                make,
+                () => report('resume', 0, 'RVC · ' + start),
+              )
+          if (data.length !== n * upp) throw Error('RVC LENGTH · ' + data.length + ' / ' + n * upp)
+          join(y, data.subarray(context * upp, (context + count) * upp), pos * upp, overlap * upp)
+          report('rvc', (pos + count) / hz.length, v.en)
+          if (pos + count >= hz.length) break
         }
-        const { data } = await run(
-          rvc,
-          feeds(phone, d, start, part(ctrl.f0, start, n), phase, v),
-        )
-        if (data.length !== n * upp)
-          throw Error('RVC LENGTH · ' + data.length + ' / ' + n * upp)
-        join(
-          y,
-          data.subarray(context * upp, (context + count) * upp),
-          pos * upp,
-          overlap * upp,
-        )
-        report('rvc', (pos + count) / hz.length, v.en)
-        if (pos + count >= hz.length) break
-      }
-      if (!y.some((v) => v)) throw Error('SILENT')
-      return finish(source, y, v.rate, o.rmsMixRate)
-    })
-  return cache ? synth() : session(v.encoder, gpu, report, synth)
+        if (!y.some((v) => v)) throw Error('SILENT')
+        return finish(source, y, v.rate, o.rmsMixRate)
+      },
+      access,
+    )
+  return cache ? synth() : session(v.encoder, gpu, report, synth, access)
 }
 export type Job = {
+  access: Access
+  pitchSteps?: Float32Array
+  pitchOffset?: number
   root: string
   input: Track
   mode: number
@@ -287,6 +335,7 @@ export type Job = {
   controls: Controls
   mirror: string | string[]
   pins?: Record<string, string>
+  allowedModelDownloads?: string[]
   scene?: Scene
   overrides?: Partial<Controls>
   automatic?: boolean
@@ -297,57 +346,79 @@ export type Job = {
   auto: boolean
 }
 export async function infer(j: Job, report: Progress) {
-  const { input, mode, voices, controls, mirror, gpu } = j
-  ort.env.wasm.wasmPaths = j.root
-  ort.env.wasm.numThreads = globalThis.crossOriginIsolated
-    ? Math.min(navigator.hardwareConcurrency || 1, 4)
-    : 1
-  await prepare(
-    [
-      rm,
-      ...(mode ? [kim] : []),
-      ...(j.auto
-        ? []
-        : voices.flatMap((v) => [v.encoder, modelKey(v), bookKey(v)])),
-    ],
-    mirror,
-    report,
-    { pins: j.pins },
-  )
+  const { input, mode, voices, controls, gpu, access } = j
+  if (!access) throw Error('RIGHTS REQUIRED')
+  let provider = '',
+    fallback = false
+  const notify = report
+  report = (stage, f, detail, ...rest) => {
+    if (stage === 'backend' && detail) {
+      if (detail.includes('→') || (gpu && detail.startsWith('WASM'))) fallback = true
+      provider = fallback ? 'WASM fallback / mixed' : detail
+    }
+    notify(stage, f, detail, ...rest)
+  }
+  root = j.root
+  await prepareApproved(access, j.allowedModelDownloads ?? [], report)
   const duration = input.channels[0].length / input.rate
+  const originalId = await signalHash(input)
+  const ep = backend(threads)
+  const cached = (name: string) => {
+    report('resume', 0, name)
+    if (!provider) provider = 'WASM SIMD × ' + threads
+  }
   let vocal = mono(input),
     native = input.rate,
     back: PCM[] = []
   if (mode) {
-    const music = input.channels.map((x) => resample(x, input.rate, 44100))
-    const stems = await session(kim, gpu, report, (s) =>
-      separate(
-        music,
-        async (a, d) => (await run(s, { [s.inputNames[0]]: float(a, d) })).data,
-        (p) => report('uvr', p),
-      ),
-    )
-    vocal = mono({ rate: 44100, channels: stems.voices })
+    const make = async () => {
+      const music = input.channels.map((x) => resample(x, input.rate, 44100))
+      const stems = await session(
+        kim,
+        gpu,
+        report,
+        (s) =>
+          separate(
+            music,
+            async (a, d) => (await run(s, { [s.inputNames[0]]: float(a, d) })).data,
+            (p) => report('uvr', p),
+          ),
+        access,
+      )
+      return [mono({ rate: 44100, channels: stems.voices }), ...stems.back]
+    }
+    const buffers = gpu
+      ? await make()
+      : await memo('separation', [originalId, ep, access.hashes[kim], 44100], make, () => {
+          cached('MDX')
+          report('uvr', 1)
+        })
+    vocal = buffers[0]
+    back = buffers.slice(1)
     native = 44100
-    back = stems.back
   }
-  const x = resample(
-    limit([repair(vocal)], native)[0],
-    native,
-    16000,
-    Math.round(duration * 16000),
+  const vocalId = await fingerprint(vocal)
+  const filtered = () =>
+    Promise.resolve(
+      resample(limit([repair(vocal)], native)[0], native, 16000, Math.round(duration * 16000)),
+    )
+  const x = await memo(
+    'vocal16',
+    [vocalId, native, input.rate, input.channels[0].length, 'preprocess-f32'],
+    filtered,
   )
   report('pitch', 0)
-  const hz = await session(rm, gpu, report, (s) => pitch(s, x, report))
+  const pitchKey = [ep, access.hashes[rm], 16000, await fingerprint(x)]
+  const calcPitch = () => session(rm, gpu, report, (s) => pitch(s, x, report), access)
+  const hz = gpu
+    ? await calcPitch()
+    : await memo('f0', pitchKey, calcPitch, () => {
+        cached('RMVPE')
+        report('pitch', 1)
+      })
   if (j.doctor) {
     const info = inspect(input),
-      rec = parameters(
-        hz,
-        voices[0],
-        !!mode || info.isSong,
-        j.scene,
-        j.overrides,
-      )
+      rec = parameters(hz, voices[0], !!mode || info.isSong, j.scene, j.overrides)
     return {
       ...info,
       medianF0Hz: rec.source,
@@ -364,24 +435,54 @@ export async function infer(j: Job, report: Progress) {
   const buffered = duration <= 12.001 && (j.audition || j.schedule === 'buffer')
   for (const v of voices) {
     report('rvc', 0, v.en)
-    const src = resample(vocal, native, v.rate, Math.round(duration * v.rate))
     if (buffered && !batches.has(v.encoder)) batches.set(v.encoder, new Map())
-    const opts = j.automatic
-      ? parameters(hz, v, !!mode, j.scene, j.overrides).controls
-      : controls
+    const opts = j.automatic ? parameters(hz, v, !!mode, j.scene, j.overrides).controls : controls
     settings.set(v.id, opts)
-    const y = await voice(
-      x,
-      src,
-      hz,
-      v,
-      opts,
-      gpu,
-      report,
-      batches.get(v.encoder),
-    )
-    report('master', 0, v.en)
-    const mastered = master([y], v.rate, [src])[0]
+    const make = async () => {
+      const src = resample(vocal, native, v.rate, Math.round(duration * v.rate))
+      const y = await voice(
+        x,
+        src,
+        hz,
+        v,
+        opts,
+        gpu,
+        report,
+        access,
+        { steps: j.pitchSteps, offset: j.pitchOffset ?? 0 },
+        batches.get(v.encoder),
+      )
+      report('master', 0, v.en)
+      return master([y], v.rate, [src])[0]
+    }
+    const mastered = gpu
+      ? await make()
+      : await memo(
+          'vocal-result',
+          [
+            originalId,
+            vocalId,
+            pitchKey,
+            await fingerprint(hz),
+            mode,
+            opts,
+            v.id,
+            v.rate,
+            v.encoder,
+            v.noise,
+            access.hashes[modelKey(v)],
+            access.hashes[bookKey(v)],
+            access.hashes[v.encoder],
+            access.hashes[kim],
+            j.pitchSteps ? (j.pitchOffset ?? 0) : 0,
+            j.pitchSteps ? await fingerprint(j.pitchSteps) : null,
+          ],
+          make,
+          () => {
+            cached('Native RVC')
+            report('rvc', 1, v.en)
+          },
+        )
     tracks.set(
       v.id,
       j.audition || v.rate === rate
@@ -393,11 +494,10 @@ export async function infer(j: Job, report: Progress) {
     rate: r,
     back: back.map((x) => resample(x, native, r, Math.round(r * duration))),
     reference: input.channels.map((x) =>
-      resample(x, input.rate, r, Math.round(r * duration)),
+      input.rate === r ? x : resample(x, input.rate, r, Math.round(r * duration)),
     ),
   })
   const stems = new Map<number, ReturnType<typeof stemsAt>>()
-  for (const r of new Set(j.audition ? voices.map((v) => v.rate) : [rate]))
-    stems.set(r, stemsAt(r))
-  return { tracks, settings, ...stems.get(rate)!, stems }
+  for (const r of new Set(j.audition ? voices.map((v) => v.rate) : [rate])) stems.set(r, stemsAt(r))
+  return { tracks, settings, ...stems.get(rate)!, stems, provider }
 }

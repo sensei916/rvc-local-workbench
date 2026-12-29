@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source('./');
 @custom-variant dark (&:where(.dark, .dark *));
 :root {
   font:
@@ -1176,10 +1176,6 @@ input[type='checkbox'] {
   border-radius: 23px;
   padding: 6px 12px;
 }
-.busy * {
-  animation-play-state: paused !important;
-  transition: none !important;
-}
 @media (max-width: 1100px) {
   .app {
     padding-inline: 20px;
@@ -1716,3 +1712,55 @@ input[type='checkbox'] {
 .slot:active em {
   display: block;
 }
+
+/* Clear first paint and WebGL fallback, without simulating the old fog. */
+:root {
+  --vela-clear-face: #ffffff78;
+  --vela-clear-rim: #2d659744;
+  --vela-clear-edge: #ffffffd9;
+}
+:root.dark {
+  --vela-clear-face: #28466447;
+  --vela-clear-rim: #b5d9ff52;
+  --vela-clear-edge: #dcefff38;
+}
+:is(.status, .search, .filter, .cloud, .samples .press, .capsule)[data-glass-host]:not([data-glass-ready]) {
+  background-color: var(--vela-clear-face);
+  box-shadow: inset 0 0 0 1px var(--vela-clear-rim),
+    inset 0 2px 0 var(--vela-clear-edge);
+  backdrop-filter: none;
+}
+
+/* The lens and droplet still use the kit's springs. Let the text glide in
+   separately so a state change doesn't temporarily smear the label. */
+@keyframes vela-label-rise {
+  from { opacity: 0; transform: translateY(3px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .convert [data-glass-letter],
+  .convert [data-glass-in] {
+    animation-name: vela-label-rise;
+  }
+  .convert [data-glass-letter] {
+    display: inline-block;
+    white-space: pre;
+  }
+}
+
+.modelConsent { display: grid; gap: 14px; }
+.modelConsent .line { display: flex; justify-content: flex-end; gap: 12px; }
+.modelConsent .modelApprove { background: var(--soft); color: var(--a); }
+.modelIssue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 12px 14px;
+  background: var(--panel);
+  font-size: 13px;
+}
+.modelIssue > div { display: grid; gap: 3px; min-width: min(100%, 250px); }
+.modelIssue span { color: var(--dim); }

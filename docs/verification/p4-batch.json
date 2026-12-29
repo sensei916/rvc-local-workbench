@@ -1,0 +1,92 @@
+{
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch": false,
+  "browser": "158.0.8127.0",
+  "requests": {
+    "entry": 3,
+    "assets": 87,
+    "sw.js": 1,
+    "LICENSE-liquid-glass.txt": 1,
+    "engine.js": 2,
+    "index.html": 1,
+    "licenses": 11,
+    "manifest.webmanifest": 1,
+    "runtime": 33,
+    "vela-192.png": 1,
+    "vela-512.png": 1,
+    "vela-safe-512.png": 1,
+    "vela.svg": 1,
+    "offline-assets.json": 1
+  },
+  "errors": [],
+  "outbound": [],
+  "firstReadyMs": 4713,
+  "clocks": [
+    {
+      "rate": 32000,
+      "decoded": 32000,
+      "length": 19573,
+      "decodedFrames": 19573,
+      "maxDelta": 1.7136335372924805e-7
+    },
+    {
+      "rate": 40000,
+      "decoded": 40000,
+      "length": 24453,
+      "decodedFrames": 24453,
+      "maxDelta": 1.73225998878479e-7
+    },
+    {
+      "rate": 44100,
+      "decoded": 44100,
+      "length": 26954,
+      "decodedFrames": 26954,
+      "maxDelta": 1.7136335372924805e-7
+    },
+    {
+      "rate": 48000,
+      "decoded": 48000,
+      "length": 29333,
+      "decodedFrames": 29333,
+      "maxDelta": 1.7136335372924805e-7
+    },
+    {
+      "rate": 96000,
+      "decoded": 96000,
+      "length": 58613,
+      "decodedFrames": 58613,
+      "maxDelta": 1.7136335372924805e-7
+    }
+  ],
+  "storage": [
+    {
+      "size": 4512044,
+      "storage": "opfs"
+    }
+  ],
+  "batch": {
+    "valid": 2,
+    "invalid": 1,
+    "heldUntilReleased": true,
+    "manifest": [
+      {
+        "file": "mix-001.wav",
+        "title": "B",
+        "sha256": "d69a84dcdf786266e6510a35631884145b01e6a8910948b3ee719ea3751542d6",
+        "sampleRate": 48000,
+        "frames": 62400
+      },
+      {
+        "file": "mix-002.wav",
+        "title": "A",
+        "sha256": "ea8c1040be6b20491c7c6db6d750c10649bd42762bcb065daf5a07ef45473177",
+        "sampleRate": 40000,
+        "frames": 68000
+      }
+    ]
+  },
+  "queueRestored": true
+}

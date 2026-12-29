@@ -5,9 +5,7 @@ export function track(a: AudioBuffer | Track): Track {
   if ('channels' in a) return a
   if (a.numberOfChannels < 1 || a.numberOfChannels > 2) throw Error('CHANNELS')
   return {
-    channels: Array.from({ length: a.numberOfChannels }, (_, i) =>
-      a.getChannelData(i),
-    ),
+    channels: Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)),
     rate: a.sampleRate,
   }
 }
@@ -22,28 +20,44 @@ export function audioBuffer(t: Track) {
 }
 export async function decodeAudio(file: Blob, signal?: AbortSignal) {
   signal?.throwIfAborted()
-  const bytes = await file.arrayBuffer(),
-    v = new DataView(bytes)
-  let r = 48000
+  if (!file.size || file.size > 512 * 1024 * 1024) throw Error('AUDIO SIZE')
+  // Web Audio resamples to the OfflineAudioContext clock. Read the
+  // file clock first, including FLAC, AAC, MP4, Opus and nonstandard WAVs.
+  const head = new DataView(await file.slice(0, 44).arrayBuffer())
+  let r: number | undefined
   if (
-    bytes.byteLength >= 44 &&
-    v.getUint32(0) === 0x52494646 &&
-    v.getUint32(8) === 0x57415645 &&
-    v.getUint32(12) === 0x666d7420
-  )
-    r = v.getUint32(24, true)
-  if (
-    file.type === 'audio/mpeg' ||
-    (file instanceof File && /\.mp3$/i.test(file.name))
-  )
-    r = (await inspectMp3Duration(file, signal))?.sampleRate ?? r
+    head.byteLength === 44 &&
+    head.getUint32(0) === 0x52494646 &&
+    head.getUint32(8) === 0x57415645 &&
+    head.getUint32(12) === 0x666d7420
+  ) {
+    r = head.getUint32(24, true)
+    const channels = head.getUint16(22, true),
+      stride = head.getUint16(32, true)
+    if (channels < 1 || channels > 2) throw Error('CHANNELS')
+    if (
+      [1, 3, 65534].includes(head.getUint16(20, true)) &&
+      head.getUint32(36) === 0x64617461 &&
+      stride > 0
+    ) {
+      const count = head.getUint32(40, true) / stride
+      if (count * channels > 192000000 || count > r * 14400) throw Error('AUDIO LIMIT')
+    }
+  } else if (file.type === 'audio/mpeg' || (file instanceof File && /\.mp3$/i.test(file.name))) {
+    const meta = await inspectMp3Duration(file, signal)
+    if (meta && meta.duration > 14400) throw Error('AUDIO LIMIT')
+    r = meta?.sampleRate
+  }
+  if (!r) r = await (await import('./track-info')).sourceClock(file, signal)
   signal?.throwIfAborted()
-  const b = await new OfflineAudioContext(
-    2,
-    1,
-    r >= 8000 && r <= 96000 ? r : 48000,
-  ).decodeAudioData(bytes)
+  if (!Number.isSafeInteger(r) || r < 8000 || r > 192000) throw Error('AUDIO RATE')
+  const bytes = await file.arrayBuffer()
   signal?.throwIfAborted()
+  const b = await new OfflineAudioContext(2, 1, r).decodeAudioData(bytes)
+  signal?.throwIfAborted()
+  if (b.sampleRate !== r) throw Error('AUDIO RATE')
+  if (b.numberOfChannels > 2 || b.duration > 4 * 3600 || b.length * b.numberOfChannels > 192000000)
+    throw Error('AUDIO LIMIT')
   return b
 }
 export async function recordMicrophone(
@@ -94,9 +108,7 @@ export async function recordMicrophone(
       parts.push(data)
       count += data.length
       onLevel?.(
-        Math.sqrt(
-          data.reduce((v: number, s: number) => v + s * s, 0) / data.length,
-        ),
+        Math.sqrt(data.reduce((v: number, s: number) => v + s * s, 0) / data.length),
         count / rate,
       )
     }
@@ -148,67 +160,9 @@ export async function exportVideo(
   format: 'webm' | 'mp4',
   signal?: AbortSignal,
   draw?: (seconds: number) => void,
+  onProgress?: import('./worker').Task['onProgress'],
 ) {
   signal?.throwIfAborted()
-  const mimeType =
-    format === 'webm' ? 'video/webm;codecs=vp8,opus' : 'video/mp4'
-  if (!MediaRecorder.isTypeSupported(mimeType))
-    throw Error('UNSUPPORTED · ' + mimeType)
-  const ctx = new AudioContext({ sampleRate: 48000 })
-  let stream: MediaStream | undefined,
-    raf = 0
-  try {
-    await ctx.resume()
-    signal?.throwIfAborted()
-    const src = ctx.createBufferSource(),
-      sink = ctx.createMediaStreamDestination()
-    src.buffer = audioBuffer(t)
-    src.connect(sink)
-    stream = canvas.captureStream(30)
-    stream.addTrack(sink.stream.getAudioTracks()[0])
-    const recorder = new MediaRecorder(stream, {
-      mimeType,
-      audioBitsPerSecond: 256000,
-    })
-    return await new Promise<Blob>((resolve, reject) => {
-      const chunks: Blob[] = []
-      const abort = () => {
-        if (recorder.state !== 'inactive') recorder.stop()
-        reject(signal?.reason)
-      }
-      signal?.addEventListener('abort', abort, { once: true })
-      recorder.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data)
-      }
-      recorder.onerror = () => {
-        signal?.removeEventListener('abort', abort)
-        reject(Error('RECORDER'))
-      }
-      recorder.onstop = () => {
-        signal?.removeEventListener('abort', abort)
-        if (chunks.length)
-          resolve(new Blob(chunks, { type: recorder.mimeType }))
-        else reject(Error('EMPTY'))
-      }
-      src.onended = () => {
-        if (recorder.state === 'recording') recorder.stop()
-      }
-      const start = ctx.currentTime
-      const frame = () => {
-        try {
-          draw?.(ctx.currentTime - start)
-          raf = requestAnimationFrame(frame)
-        } catch (e) {
-          reject(e)
-        }
-      }
-      recorder.start(1000)
-      src.start()
-      frame()
-    })
-  } finally {
-    cancelAnimationFrame(raf)
-    stream?.getTracks().forEach((x) => x.stop())
-    await ctx.close()
-  }
+  const { encode } = await import('./containers')
+  return encode(t, format, { signal, onProgress }, canvas, draw)
 }

@@ -1,17 +1,27 @@
+import { allPermits, registerPermits, revokePermits } from '../engine/assets/authorization'
+import { runtimeInfo, probeGPU } from '../engine/runtime/capabilities'
 import { createLocalRvcEngine, localRvcEngine } from './localRvcEngine'
 import { mockEngine } from './mockEngine'
 import type { VoiceStudioAdapter } from '../contracts/engine'
 export * from './localRvcEngine'
-export function installLocalEngine(
-  register: (e: typeof localRvcEngine) => void,
-) {
+export function installLocalEngine(register: (e: typeof localRvcEngine) => void) {
   register(localRvcEngine)
 }
 let supported: boolean | undefined
 export function adapter(mirrors?: string[]): VoiceStudioAdapter {
   const e = createLocalRvcEngine({ mirrors })
+  let measuredVideo: string[] = []
   return {
     ...e,
+    probeGPU,
+    authorizeSources: registerPermits,
+    revokeSources: revokePermits,
+    getPermits: allPermits,
+    async inspectEncoders(width, height, channels) {
+      const support = await e.inspectEncoders(width, height, channels)
+      measuredVideo = (['webm', 'mp4'] as const).filter((k) => support[k])
+      return support
+    },
     getCapabilities() {
       if (supported === undefined) {
         const gl = document.createElement('canvas').getContext('webgl2')
@@ -21,19 +31,10 @@ export function adapter(mirrors?: string[]): VoiceStudioAdapter {
       return {
         demo: false,
         webgl: supported,
-        backend:
-          ('gpu' in navigator ? 'WebGPU / ' : '') +
-          'WASM SIMD × ' +
-          (crossOriginIsolated
-            ? Math.min(navigator.hardwareConcurrency || 1, 4)
-            : 1),
-        video: ['webm', 'mp4'].filter(
-          (f) =>
-            typeof MediaRecorder !== 'undefined' &&
-            MediaRecorder.isTypeSupported(
-              f === 'mp4' ? 'video/mp4' : 'video/webm;codecs=vp8,opus',
-            ),
-        ),
+        ...runtimeInfo(),
+        // A synchronous hint is not evidence of a working encoder pair.
+        // Both front ends call inspectEncoders before enabling formats.
+        video: measuredVideo.slice(),
       }
     },
     listTtsVoices: () => [

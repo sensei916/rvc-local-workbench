@@ -13,7 +13,7 @@ type RecordEntry = {
   audio: Blob
 }
 const db = () =>
-  openDB('vela-library', 1, {
+  openDB('vela-studio-preview-library', 1, {
     upgrade(d) {
       d.createObjectStore('renders', { keyPath: 'id' }).createIndex(
         'created',

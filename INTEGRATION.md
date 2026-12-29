@@ -1,3 +1,5 @@
+> 此页记录旧版前端的交互与兼容契约。2.0 启动、权限、恢复和测试请先看 [README](README.md) 及 [新版架构](docs/architecture-v2.md)。旧版需要显式访问 ?classic&rvc 或 ?demo。旧地址不会自动获得模型授权。
+
 # Vela 接入说明
 
 这是可独立构建的前端源码，附带本地 RVC 实现和不依赖权重的演示适配器。使用 Node.js 22.12+ 或 24，在项目根目录执行 `npm ci`、`npm run build`、`npm run preview`。打开终端给出的本机地址，开发时可用 `npm run dev`。请通过 localhost 或 HTTPS 运行，保留相对目录，不能双击 HTML 运行 Worker。

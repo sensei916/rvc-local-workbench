@@ -1,0 +1,219 @@
+{
+  "conditions": {
+    "surface": "Engine API only, no application UI, GPU disabled in both browsers",
+    "backend": "Chromium / WASM SIMD f32 × 1, 1440x900, localhost, no SW, initial model files already imported; fresh browser per build. One pair, no thermal control.",
+    "signal": "220 Hz sine, 40 kHz mono, 12 s + 57 samples, 15 ms ramps. Not a trained voice or a listening test.",
+    "rss": "Peak of sampled sum of resident pages for this launched browser and descendants; includes shared pages more than once. No GPU accounting. No extrapolation to physical phones.",
+    "pins": {
+      "rmvpe.onnx": "ba248527db9bce5d107477b90d4b5b35e1102a19acdc39f85fa573d79283a60a",
+      "hubert.onnx": "92deaa3078fe7b193f29322987172bedae51594b233dc91de442b93869e9a530",
+      "probe.onnx": "a43c5f417b49bd25e56629993c9620b12784d99f051b60bacc478e2887e3127a",
+      "retrieval.bin": "aa253e86fba09b09bbd35056194a90ef63f1f92315f89cce9824164cda024672"
+    }
+  },
+  "before": {
+    "label": "P1",
+    "browser": "158.0.8127.0",
+    "firstControlMs": null,
+    "input": {
+      "hash": "37e4bc6ab76bb9fac48d75961db8c3cf6219d4460378e4541f6678daad4aec12",
+      "rate": 40000,
+      "frames": 480057,
+      "seconds": 12.001425,
+      "modelId": "local-a43c5f417b49bd25-aa253e86-40000-hubert.onnx",
+      "isolated": false,
+      "cores": 9,
+      "deviceMemoryGB": 8
+    },
+    "runs": [
+      {
+        "ms": 10160.800000000745,
+        "rtf": 0.8466327956889074,
+        "rate": 40000,
+        "frames": 480057,
+        "channels": 1,
+        "hash": "58735e873e3730ea6101580a23b3ecdd1c7b1a1ad053f3dcbb52c0988916905d",
+        "firstProgressMs": 0.40000000037252903,
+        "mainThreadMaxTimerDelayMs": 138.59999999962747,
+        "mainJsHeapMaxBytes": 12266047,
+        "backend": [
+          "WASM SIMD × 1",
+          "WASM SIMD × 1",
+          "WASM SIMD × 1"
+        ],
+        "cache": [],
+        "callbacks": {
+          "load": 1,
+          "cached": 1,
+          "pitch": 3,
+          "backend": 3,
+          "rvc": 5,
+          "features": 4,
+          "master": 1,
+          "mix": 1,
+          "done": 1
+        },
+        "pass": "cold",
+        "rss": {
+          "initial": {
+            "bytes": 409530368,
+            "processes": 6
+          },
+          "peak": {
+            "bytes": 565411840,
+            "processes": 6
+          },
+          "samples": 112,
+          "maxSamplingGapMs": 855
+        }
+      },
+      {
+        "ms": 9081.599999999627,
+        "rtf": 0.7567101406707643,
+        "rate": 40000,
+        "frames": 480057,
+        "channels": 1,
+        "hash": "58735e873e3730ea6101580a23b3ecdd1c7b1a1ad053f3dcbb52c0988916905d",
+        "firstProgressMs": 0.09999999962747097,
+        "mainThreadMaxTimerDelayMs": 138.59999999962747,
+        "mainJsHeapMaxBytes": 20265447,
+        "backend": [
+          "WASM SIMD × 1",
+          "WASM SIMD × 1",
+          "WASM SIMD × 1"
+        ],
+        "cache": [],
+        "callbacks": {
+          "load": 1,
+          "cached": 1,
+          "pitch": 3,
+          "backend": 3,
+          "rvc": 5,
+          "features": 4,
+          "master": 1,
+          "mix": 1,
+          "done": 1
+        },
+        "pass": "repeat",
+        "rss": {
+          "initial": {
+            "bytes": 451108864,
+            "processes": 6
+          },
+          "peak": {
+            "bytes": 584093696,
+            "processes": 6
+          },
+          "samples": 105,
+          "maxSamplingGapMs": 156
+        }
+      }
+    ],
+    "errors": [],
+    "outbound": []
+  },
+  "after": {
+    "label": "current",
+    "browser": "158.0.8127.0",
+    "firstControlMs": null,
+    "input": {
+      "hash": "37e4bc6ab76bb9fac48d75961db8c3cf6219d4460378e4541f6678daad4aec12",
+      "rate": 40000,
+      "frames": 480057,
+      "seconds": 12.001425,
+      "modelId": "local-a43c5f417b49bd25-aa253e86-40000-hubert.onnx",
+      "isolated": false,
+      "cores": 9,
+      "deviceMemoryGB": 8
+    },
+    "runs": [
+      {
+        "ms": 6294.199999999255,
+        "rtf": 0.5244543877080643,
+        "rate": 40000,
+        "frames": 480057,
+        "channels": 1,
+        "hash": "58735e873e3730ea6101580a23b3ecdd1c7b1a1ad053f3dcbb52c0988916905d",
+        "firstProgressMs": 0.599999999627471,
+        "mainThreadMaxTimerDelayMs": 89.5,
+        "mainJsHeapMaxBytes": 12331812,
+        "backend": [
+          "WASM SIMD × 1",
+          "WASM SIMD × 1",
+          "WASM SIMD × 1"
+        ],
+        "cache": [],
+        "callbacks": {
+          "load": 1,
+          "cached": 1,
+          "pitch": 3,
+          "backend": 3,
+          "rvc": 5,
+          "features": 4,
+          "master": 1,
+          "mix": 1,
+          "done": 1
+        },
+        "pass": "cold",
+        "rss": {
+          "initial": {
+            "bytes": 409927680,
+            "processes": 6
+          },
+          "peak": {
+            "bytes": 587878400,
+            "processes": 6
+          },
+          "samples": 74,
+          "maxSamplingGapMs": 148
+        }
+      },
+      {
+        "ms": 531.8000000007451,
+        "rtf": 0.044311404687422125,
+        "rate": 40000,
+        "frames": 480057,
+        "channels": 1,
+        "hash": "58735e873e3730ea6101580a23b3ecdd1c7b1a1ad053f3dcbb52c0988916905d",
+        "firstProgressMs": 0.09999999962747097,
+        "mainThreadMaxTimerDelayMs": 42.79999999888241,
+        "mainJsHeapMaxBytes": 20346284,
+        "backend": [],
+        "cache": [
+          "RMVPE",
+          "Native RVC",
+          "Mix"
+        ],
+        "callbacks": {
+          "load": 1,
+          "cached": 1,
+          "pitch": 2,
+          "resume": 3,
+          "rvc": 2,
+          "mix": 1,
+          "done": 1
+        },
+        "pass": "repeat",
+        "rss": {
+          "initial": {
+            "bytes": 571748352,
+            "processes": 6
+          },
+          "peak": {
+            "bytes": 587878400,
+            "processes": 6
+          },
+          "samples": 6,
+          "maxSamplingGapMs": 120
+        }
+      }
+    ],
+    "errors": [],
+    "outbound": []
+  },
+  "percentReduction": {
+    "coldMs": 38.05,
+    "repeatMs": 94.14,
+    "rss": -0.65
+  }
+}

@@ -1,47 +1,57 @@
-# Vela · 本地变声工作台
+# Vela Studio 2.0 · 共鸣计划
 
-直接从声线库和输入区开始。可以选择文件、录音、合成文字或使用本地合成示例。首次访问默认为本地 RVC，点顶部引擎菜单可切换免模型演示。真实变声需要已获授权的模型。仓库不含权重、角色录音或插画。
+在浏览器里录音、处理自己的声音、编排多轨和导出成品。默认仅使用本机文件，无需注册或付费推理服务。此包为独立预览版，正式首页和 /studio/ 保持原样。
 
-[快速开始与适配器接入](INTEGRATION.md) · [本次验证](docs/studio-checks.md) · [本地引擎与静态镜像](docs/local-engine.md) · [来源和授权](docs/credits.md)
+**首次打开**　从同一交付目录取 01 预览包，完整解压，打开对应系统的 Vela 启动器。浏览器地址为 http://127.0.0.1:41872/studio-next/ 。不要直接双击 HTML。预览包在 Linux x64 做过回环验证。Windows、macOS 和其他架构只完成构建与文件检查，二进制未做商业签名。也可以在解压目录运行 `node start.mjs`。更多说明见 [启动卡](docs/start.txt)。
 
-## 在本机启动
+**模型状态**　保留 61 项历史目录及用户自己的声线。交付包无角色权重、声线录音、用户音频和登录凭据。目录可检索、收藏、查看缺件与修订。具备明确许可的兼容模型需要本人在本地导入或按授权源确认。没有模型时可独立使用录音、朗读、原声剪辑、混音与导出。普通入口不生成仿冒声线。
 
-使用 Node.js 22.12+ 或 24。
+## 先做一个能保存的小工程
+
+1. 在「快速翻唱」点「试用合成元音示例」。这是一段在浏览器生成的练习信号。也可以拖入本人有权使用的 WAV，或点「录音」允许麦克风，录完再停止。
+2. 进入「合唱」，点波形内部，再点剪刀。两个片段有可调交叉淡化。点右边片段，在「片段」检查器选「复唱 28 ms」可创建第二轨。触屏用时间线下方的参数按钮打开检查器。切换「轨道」可调增益、声像和效果。
+3. 在「专业 Studio」生成。未分配声线的片段走原声路径。点「交付中心」试听母带、分轨或原生换声结果。下载浮点 WAV 和工程 ZIP。改了参数后请重新生成。
+4. 在「项目库」打开 ZIP 会建立副本。浏览器可能清理站点数据，请在清理、换机或改端口前备份工程及模型。工程含音频和参数，权重需另备。
+
+## 获权之后，三步做本地翻唱
+
+**一次准备**　进入「模型库」，选择「新声线或基础模型」。按发布者提供的原生率与编码器设置，勾选本机使用声明，一次选择同一套文件。支持工作台导出的兼容模型包。已有本机基础组件时无需重复导入。
+
+| 使用方式 | 必要文件 |
+| --- | --- |
+| 干声或独立人声 | rmvpe.onnx、正确的 HuBERT、声线名.onnx、配套的 retrieval.bin |
+| 已经混好的歌曲 | 上述文件加 Kim_Vocal_2.onnx 。须确认对整首输入有使用权 |
+| 人声和伴奏分开 | 人声按干声处理，伴奏用「加伴奏」独立导入 |
+| 纯原声或 eSpeak NG 朗读 | 无需 RVC 文件。本机语音为合成发音 |
+
+HuBERT 文件名按模型契约使用 hubert.onnx、hubert-v1.onnx 或 hubert-base-japanese.onnx。索引必须是匹配维度的 PPRI，不能把其他格式改名。兼容声线为 32、40 或 48 kHz。个人新修订与历史发布者的固定摘要隔离。选定旧目录项作为导入目标时要求原修订严格匹配。不要导入 .pth、pickle、未核权或来历不明的模型。
+
+1. **选音频**　选文件或录音。检查音量、音域与清唱或混合歌曲判断，必要时手动改。语音合成从「语音」加入，监听音量宜从低开始。
+2. **选声线**　选择标有本机状态的已授权修订。可先试听，最多比较三条，自动选取有声段或手动移动起点。试听响度匹配只作用于对比。片段下的音高与调音可继续编辑。
+3. **开始生成**　缺少已获权的网络资源时，先查看来源、大小、使用范围和剩余下载量。确认后安装并续接。取消会保留工程。生成完成再从交付中心下载。首次下载和本机处理消耗带宽、电量及存储空间。
+
+现有模型包缺一项时请查看模型详情、基础资源和历史缓存。模型目录、文件已安装、当前修订曾在本机运行和听评是不同状态。原有四项技术记录保留历史属性，本次未用实训权重做听评。
+
+## 进阶操作
+
+- 工作台和合唱使用同一工程。选片段拖动、修剪、复制、分割或多选批改。按轨设置独听、静音、分组和发送。在「母带」调响度目标。未生成时的编排监听使用原声，换声效果以已生成结果或对比试听为准。
+- 选择兼容声线后可编辑片段音高曲线、颤音、检索和辅音保护。「叠唱 +4」复制到新轨并上调四个半音，默认关闭副轨的分离伴奏，避免重复叠加。切换声线会保留手动调音与曲线。它是可编辑的固定音程，不推断和弦。无模型的「复唱 28 ms」只改变时间位置。
+- 「项目库」提供恢复点、归档、批量音频和优先级。批量采用当前片段设置。任务异常可单独重试。请在离开页面前暂停，重开后从任务里继续。浏览器可挂起后台标签页。
+- 主题按钮切换浅深色。设置中可切换英文、查看离线缓存和后端状态。原版界面保留在 `?classic&rvc`，兼容性演示必须显式使用 `?demo`。演示只供旧交互回归。
+
+## 开发者从源码启动
+
+源码包使用 Node.js **24.24.0** 和 package-lock.json。只在依赖安装阶段需要 npm 仓库访问或可复用缓存。首次安装和构建不下载任何声线。普通使用者无需执行这些命令。
 
 ```sh
 npm ci
-npm run build
-npm run preview -- --host 127.0.0.1
-```
-
-打开终端打印的地址。首次可加 `?demo` 走免权重流程。开发使用 `npm run dev`。部署时保留 dist 内目录结构。模型下载会向静态镜像发送资源请求，音频只在本机处理。需要离线模型时先在设置中启用「仅用本地文件」。浏览器可能回收缓存，请保留原件。
-
-## 模型格式
-
-| 文件 | 输入契约与用途 |
-|---|---|
-| rmvpe.onnx | 16 kHz 分析，支持波形输入或 HTK 128 通道对数 Mel 输入。优先 360 档显著度输出，直接 F0 图没有置信度时不猜测八度错误 |
-| hubert.onnx | 标准 768 维内容特征，16 kHz |
-| hubert-v1.onnx | v1 专用 256 维特征 |
-| hubert-base-japanese.onnx | 自建声线可选日语编码器，768 维 |
-| Kim_Vocal_2.onnx | 翻唱及合唱必需。44.1 kHz 立体声 MDX，7680 FFT、1024 步长、3072 频点、256 帧、1.009 补偿 |
-| 声线 ONNX | 动态帧长、100 fps、单说话人 sid 0。支持 phone、phone_lengths、pitch、nsff0 或 pitchf、sid 或 ds、rnd、source_noise 及 source_excitation。只传图中声明的输入。输出必须为 Float32 单声道原生帧数 |
-| retrieval.bin | PPRI，前四字节是 ASCII 标识，随后为小端 uint32 版本 1、中心数量 1–1024、维数 256 或 768，最后为按行排列的小端 Float32。FAISS .index、.pth 与任意 ONNX 不能直接替代 |
-
-只使用自己制作或明确获权的声线、语音和歌曲。导出包包含声线权重与检索码本，分享前需另外确认许可。本项目不提供训练、权重转换、人物肖像或第三方声音授权。
-
-
-## 测试
-
-```sh
 npm test
-npx playwright install chromium
-npm run browser
-node tests/chorus.mjs
+npm run build
+npm run preview -- --host 127.0.0.1 --base /studio-next/
 ```
 
-另有合成 ONNX 接口探针，需要 Python 和 onnx 模块。在空临时目录创建，用 `PROBES` 变量传给 `node tests/engine-browser.mjs`。不要将探针作为训练权重分发。旧版验收文档仅供了解引擎沿革。
+打开终端显示的本机端口下的 /studio-next/ 。开发时可用 `npm run dev -- --host 127.0.0.1`。离线缓存只在生产构建启用。静态部署只复制 dist/ 中的文件，保留原目录结构与相对 URL。CI 只执行检查，不自动发布。包含的 Go 代码只用于启动静态网页，网页构建本身不需要 Go。
 
-## English quick start
+[工程结构和依赖](docs/architecture-v2.md) · [常见问题](docs/FAQ.md) · [目录与授权](docs/model-registry.md) · [验证方法与证据](docs/acceptance-v2.md) · [交付和回滚](docs/release-v2.md) · [原始任务书](docs/Vela-Studio-2.0-Revolution-Plan.md) · [软件许可](docs/credits.md)
 
-Use Node 22.12+ or 24. Run `npm ci`, `npm run build`, then `npm run preview`. Open the printed URL, select EN and choose Demo in the top bar, or append `?demo`. A three-second chime identifies the demo voice. Try Vocal melody, Preview 10s and Export. Real RVC requires compatible licensed networks and a PPRI retrieval file. In Models, enable Local files only to avoid static model downloads in this session. The browser processes audio locally. See [integration](INTEGRATION.md) for the adapter, model trust settings, tests and source pin.
+历史资料保留原版本语境。旧的下载地址和试验指标不构成本版的联网白名单、核权结果或性能承诺。

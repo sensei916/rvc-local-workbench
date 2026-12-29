@@ -4,8 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 const probes = process.env.PROBES
-if (!probes)
-  throw Error('Generate probes with tests/fixtures.py and set PROBES')
+if (!probes) throw Error('Generate probes with tests/fixtures.py and set PROBES')
 const files = Object.fromEntries(
   ['hubert.onnx', 'rmvpe.onnx', 'probe.onnx', 'retrieval.bin'].map((key) => [
     key,
@@ -28,9 +27,7 @@ try {
   const hashes = []
   for (const mobile of [false, true]) {
     const context = await browser.newContext({
-      viewport: mobile
-        ? { width: 390, height: 844 }
-        : { width: 1440, height: 900 },
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
       isMobile: mobile,
       permissions: ['microphone'],
     })
@@ -38,8 +35,7 @@ try {
     const blocked = []
     await context.route('**/*', (route) => {
       const path = route.request().url()
-      if (path.startsWith(url) || /^(blob|data):/.test(path))
-        return route.continue()
+      if (path.startsWith(url) || /^(blob|data):/.test(path)) return route.continue()
       blocked.push(path)
       return route.abort()
     })
@@ -50,8 +46,7 @@ try {
     await p.goto(url)
     const result = await p.evaluate(
       async ({ files, mobile }) => {
-        const { createLocalRvcEngine, installLocalEngine } =
-          await import('./engine.js')
+        const { createLocalRvcEngine, installLocalEngine } = await import('./engine.js')
         let count = 0
         installLocalEngine((e) => {
           if (typeof e.convert === 'function') count++
@@ -62,18 +57,17 @@ try {
         }
         require(count === 1 && (await e.listVoices()).length === 61, 'adapter')
         await e.setCollection('Example', ['arona'])
-        require((await e.listVoices({ collection: 'Example' })).length ===
-          1, 'collection')
+        require((await e.listVoices({ collection: 'Example' })).length === 1, 'collection')
         const f = (k, a = files[k]) => new File([Uint8Array.from(a)], k)
-        await e.importModels([f('hubert.onnx'), f('rmvpe.onnx')])
+        await e.importModels([f('hubert.onnx'), f('rmvpe.onnx')], { rightsConfirmed: true })
         let ids = []
         for (let i = 0; i < 3; i++) {
           const b = Uint8Array.from(files['retrieval.bin'])
           new Float32Array(b.buffer, 16).fill(i * 0.02)
-          const v = await e.importModels(
-            [f('probe.onnx'), f('retrieval.bin', b)],
-            { rate: i === 2 ? 48000 : 40000 },
-          )
+          const v = await e.importModels([f('probe.onnx'), f('retrieval.bin', b)], {
+            rate: i === 2 ? 48000 : 40000,
+            rightsConfirmed: true,
+          })
           ids.push(v.id)
         }
         const dry = await e.synthesizeLocalTts('Hello, local studio.', {
@@ -92,8 +86,7 @@ try {
           length: 48000 * 5 + 137,
         })
         const a = input.getChannelData(0)
-        for (let i = 0; i < a.length; i++)
-          a[i] = 0.1 * Math.sin((2 * Math.PI * 220 * i) / 48000)
+        for (let i = 0; i < a.length; i++) a[i] = 0.1 * Math.sin((2 * Math.PI * 220 * i) / 48000)
         await e.setPreviewAudio(ids[0], input)
         const preview = await e.decodeAudio(await e.getPreviewAudio(ids[0]))
         require(preview.duration === 3, 'local preview')
@@ -116,19 +109,12 @@ try {
           out.historyId, 'frames/history ' + out.historyError)
         require(events.every(
           (v, i) =>
-            v.percent >= (events[i - 1]?.percent ?? 0) &&
-            v.humanMessageZh &&
-            v.humanMessageEn,
+            v.percent >= (events[i - 1]?.percent ?? 0) && v.humanMessageZh && v.humanMessageEn,
         ) && events.at(-1).percent === 100, 'progress')
         const file = await e.exportAudio(out.audio, 'wav16')
-        require((await e.decodeAudio(file)).length ===
-          out.audio.length, 'PCM16')
+        require((await e.decodeAudio(file)).length === out.audio.length, 'PCM16')
         const hash = async (b) =>
-          Array.from(
-            new Uint8Array(
-              await crypto.subtle.digest('SHA-256', b.getChannelData(0)),
-            ),
-          )
+          Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b.getChannelData(0))))
             .map((b) => b.toString(16).padStart(2, '0'))
             .join('')
         const digest = await hash(out.audio)
@@ -144,12 +130,10 @@ try {
         })
         const features = events.filter((v) => v.phase === 'features').length
         require(results.length === 3 &&
-          results.every(
-            (o, i) => o.audio.length === (i === 2 ? 172800 : 144000),
-          ) &&
+          results.every((o, i) => o.audio.length === (i === 2 ? 172800 : 144000)) &&
           features === 2, 'audition ' + features)
-        require(events.filter((v) => v.phase === 'pitch' && v.percent === 55)
-          .length === 1, 'RMVPE count')
+        require(events.filter((v) => v.phase === 'pitch' && v.percent === 55).length ===
+          1, 'RMVPE count')
         require((await e.getHistory()).length === 1, 'preview privacy')
         const ac = new AbortController()
         const abort = await e

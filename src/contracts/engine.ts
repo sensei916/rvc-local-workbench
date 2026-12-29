@@ -1,4 +1,17 @@
+export type VoiceStatus = {
+  history: boolean
+  missing: boolean
+  ready: boolean
+  installed: boolean
+  verified: boolean
+  downloadable: boolean
+  reason: string
+  revision: string
+  rights: 'pending' | 'personal'
+  reviewed: boolean
+}
 export type Voice = {
+  status?: VoiceStatus
   id: string
   zh: string
   en: string
@@ -34,17 +47,31 @@ export type Update = {
   detail: string
 }
 export type Task = { signal?: AbortSignal; onProgress?: (e: Update) => void }
+export type DownloadConsent = {
+  sources?: string[]
+  licenses?: string[]
+  cachedBytes?: number
+  keys: string[]
+  bytes: number
+  completeSize: boolean
+  paired: boolean
+}
+export type DownloadLimit = { allowedModelDownloads?: string[] }
 export type Segment = { id: string; start: number }
 export type Range = readonly [number, number]
-export type Request = Task & {
-  input: AudioBuffer
-  modelId: string
-  scene?: Scene
-  overrides?: Partial<Settings>
-  previewRangeSec?: Range
-  segments?: Segment[]
-  crossfadeMs?: number
-}
+export type Request = Task &
+  DownloadLimit & {
+    input: AudioBuffer
+    modelId: string
+    scene?: Scene
+    overrides?: Partial<Settings>
+    previewRangeSec?: Range
+    clipRangeSec?: Range
+    pitchSteps?: Float32Array
+    skipHistory?: boolean
+    segments?: Segment[]
+    crossfadeMs?: number
+  }
 export type Batch = Omit<Request, 'modelId'> & {
   modelIds: string[]
   mode: 'voice' | 'song'
@@ -62,6 +89,7 @@ export type Mix = {
   muteBacking?: boolean
 }
 export type Render = {
+  provider?: string
   audio: AudioBuffer
   mode: string
   params: Record<string, Settings>
@@ -89,12 +117,13 @@ export type Health = {
   bestStartSec: number
   bestEndSec: number
 }
-export type Options = Task & {
-  scene?: Scene
-  mode?: Mode
-  modelId?: string
-  overrides?: Partial<Settings>
-}
+export type Options = Task &
+  DownloadLimit & {
+    scene?: Scene
+    mode?: Mode
+    modelId?: string
+    overrides?: Partial<Settings>
+  }
 export type Recommendation = {
   controls: Settings
   source: number
@@ -108,30 +137,68 @@ export type Capture = {
   stop(): Promise<AudioBuffer>
   cancel(): void
 }
-export type Format = 'mp3' | 'wav' | 'wav16'
+export type Format = 'mp3' | 'wav' | 'wav16' | 'wav24'
+export type MediaSupport = Partial<Record<'webm' | 'mp4' | 'flac' | 'opus', string>>
 export interface VoiceStudioAdapter {
+  inspectEncoders?(width?: number, height?: number, channels?: number): Promise<MediaSupport>
+  exportEncoded?(input: AudioBuffer, format: 'opus' | 'flac', task?: Task): Promise<Blob>
   getCapabilities(): {
+    version?: 2
+    threads?: number
+    wasm?: boolean
+    features?: {
+      audioDecode: boolean
+      F0: boolean
+      separation: boolean
+      RVC: boolean
+      multiTrack: boolean
+      encoder: string[]
+      preview: boolean
+      cache: boolean
+      jobControl: string[]
+      opfs: boolean
+      worklet: boolean
+    }
     backend: string
     webgl: boolean
     demo: boolean
     video: string[]
   }
+  authorizeSources?(p: import('../engine/assets/authorization').Permit[]): Promise<void>
+  revokeSources?(): Promise<void>
+  getPermits?(): Promise<import('../engine/assets/authorization').Permit[]>
+  probeGPU?(): Promise<boolean>
+  getAccessRevision?(mode: Mode, ids: string[]): Promise<string>
+  confirmCachedRights?(keys: string[]): Promise<void>
+  removeResource?(key: string): Promise<void>
+  selectProfile?(logical: string, key?: string): Promise<void>
   getCacheStatus(): Promise<{
-    items: { key: string; hash: string; size: number }[]
+    active?: Record<string, string>
+    items: {
+      key: string
+      hash: string
+      size: number
+      logical?: string
+      origin?: string
+      authorized?: boolean
+    }[]
     bytes: number
   }>
   clearCache(): Promise<void>
   preloadBaseModels(opts?: Task): Promise<void>
-  listModels(filters?: {
-    group?: string
-    collection?: string
-    query?: string
-  }): Promise<Voice[]>
+  inspectProjectAssets?(ids: string[], song: boolean, task?: Task): Promise<DownloadConsent | null>
+  inspectConversionAssets(
+    req: Request,
+    mode: Mode,
+    audition?: string[],
+  ): Promise<DownloadConsent | null>
+  inspectAnalysisAssets(mode: Mode, task?: Task): Promise<DownloadConsent | null>
+  listModels(filters?: { group?: string; collection?: string; query?: string }): Promise<Voice[]>
   getCollections(): Promise<{ name: string; ids: string[] }[]>
   setCollection(name: string, ids: string[] | null): Promise<unknown>
   importLocalModel(
     files: File[],
-    opts?: { modelId?: string; rate?: number; encoder?: string },
+    opts?: Task & { modelId?: string; rate?: number; encoder?: string; rightsConfirmed?: boolean },
   ): Promise<{ id: string } | undefined>
   exportModelPackage(id: string): Promise<Blob>
   getPreviewAudio(id: string, opts?: Task): Promise<Blob>
@@ -151,11 +218,7 @@ export interface VoiceStudioAdapter {
       tips: { zh: string; en: string }[]
     }
   >
-  computeAutoParameters(
-    input: AudioBuffer,
-    id: string,
-    opts?: Options,
-  ): Promise<Recommendation>
+  computeAutoParameters(input: AudioBuffer, id: string, opts?: Options): Promise<Recommendation>
   listTtsVoices(): { language: string; name: string }[]
   synthesizeLocalTts(
     text: string,
