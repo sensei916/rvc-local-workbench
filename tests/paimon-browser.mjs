@@ -1,0 +1,33 @@
+import { runUi } from './ui-harness.mjs'
+import { resolve } from 'node:path'
+import assert from 'node:assert/strict'
+const pack=process.env.PAIMON_DIR
+if(!pack)throw Error('PAIMON_DIR required')
+await runUi(async ({page,by,log,goto,idle})=>{
+ await goto('models')
+ await page.getByTestId('paimon-community').waitFor()
+ await page.locator('.catalog-tools input').fill('派蒙')
+ assert.equal(await page.getByTestId('paimon-community').count(),1)
+ await page.getByTestId('paimon-community').getByRole('button').click()
+ await by('rights').check()
+ await by('model-files').setInputFiles(resolve(pack,'base/rmvpe.onnx'))
+ await idle()
+ await goto('models')
+ await by('rights').check()
+ await by('model-files').setInputFiles(resolve(pack,'base/hubert.onnx'))
+ await idle()
+ await goto('models')
+ await by('rights').check()
+ await by('model-files').setInputFiles(resolve(pack,'Paimon-CN-Vela.zip'))
+ await idle()
+ const errors=await page.locator('.toast.error').allTextContents()
+ assert.equal(errors.length,0,errors.join(' '))
+ await goto('models')
+ await page.locator('.catalog-tools input').fill('派蒙')
+ const row=page.locator('.catalog .model-row').filter({hasText:'派蒙'})
+ await row.waitFor({timeout:120000})
+ assert.match(await row.innerText(),/已推理/)
+ console.log('Actual Paimon model, real HuBERT and RMVPE, trial:',await row.innerText())
+ log.paimon=await row.innerText()
+ assert.equal(await page.getByTestId('paimon-community').count(),0)
+},{port:4789})

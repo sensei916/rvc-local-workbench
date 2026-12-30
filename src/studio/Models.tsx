@@ -17,7 +17,8 @@ import sizes from '../engine/assets/sizes.json'
 import { PersonalTags, ResourceUse, dependencies, useFacets } from './ModelFacets'
 import { isPalette } from '../engine/palette/registry'
 import { canLegacyInstall } from '../engine/assets/legacy-install'
-const installable = (v: Voice) => !!v.status?.downloadable || (!v.status?.installed && canLegacyInstall(v))
+import { paimon, isPaimon, matchesPaimon } from '../engine/assets/paimon'
+const installable = (v: Voice) => !!v.status?.downloadable || (!v.status?.installed && (canLegacyInstall(v) || isPaimon(v)))
 import { English, useT, fmt } from '../i18n'
 import { catalog, type Permit } from '../engine/assets/authorization'
 import type { Task, VoiceStudioAdapter, Voice } from '../contracts/engine'
@@ -147,7 +148,13 @@ export function Shelf({
                 </Icon>
               </div>
             ))}
-            {!list.length && (
+            {!!query && !filter && matchesPaimon(query) && !voices.some(isPaimon) && (
+              <button className="lib-entry" data-testid="paimon-community-shelf" onClick={open}>
+                <VoiceDot />
+                <span><b>{t('派蒙（中文）', 'Paimon CN')}</b><small>{t('原神 · 导入兼容包', 'Genshin · Import pack')}</small></span>
+              </button>
+            )}
+            {!list.length && (!query || !matchesPaimon(query) || voices.some(isPaimon) || !!filter) && (
               <p className="empty-copy">{t('这个列表还是空的。', 'This list is empty.')}</p>
             )}
           </div>
@@ -519,7 +526,7 @@ export function Models({
     'hubert-base-japanese.onnx',
     'Kim_Vocal_2.onnx',
   ]
-  const groups = [...new Set(voices.map((v) => v.group))]
+  const groups = [...new Set([...voices.map((v) => v.group), ...(!voices.some(isPaimon) ? ['原神'] : [])])]
   return (
     <section className="models-page page-grid">
       <div className="column">
@@ -944,6 +951,17 @@ export function Models({
           )}
         </p>
         <div className="catalog-list">
+          {!voices.some(isPaimon) && matchesPaimon(query) && (!group || group === '原神') && (!view || view === 5) && (
+            <div className="panel import-card" data-testid="paimon-community">
+              <div className="row"><h3>{t('派蒙（中文）', 'Paimon — Chinese')}</h3><span className="badge">RVC v2 · 40k</span></div>
+              <p>{t('社区模型 · 原始包 119.6 MB；Apache-2.0 为发布者标注，非官方声音授权。Vela 已适配 ONNX + PPRI，请导入有权使用的兼容 ZIP。原始 PTH 不可直接在浏览器运行。', 'Community model, 119.6 MB upstream. Publisher lists Apache-2.0, not official voice permission. Import an authorized converted ONNX + PPRI ZIP; the original PTH is not browser-ready.')}</p>
+              <div className="row">
+                <a className="soft" href={paimon.source} target="_blank" rel="noopener noreferrer">{t('原始模型与许可', 'Upstream & licence')}</a>
+                <button className="soft" onClick={() => { targetId(''); consent(false); document.querySelector('[data-testid="rights"]')?.scrollIntoView({block:'center',behavior:'smooth'}) }}>{t('导入兼容 ZIP', 'Import compatible ZIP')}</button>
+              </div>
+              <small>{t('导入后可一键补齐基础模型；权重和音频仅保留在本机。','After import, download missing base models in one step; weights and audio remain local.')}</small>
+            </div>
+          )}
           {shown.map((v) => (
             <div key={v.id} className="model-row">
               <button onClick={() => inspect(v)} className="model-main">
@@ -978,7 +996,7 @@ export function Models({
               </Icon>
             </div>
           ))}
-          {!shown.length && (
+          {!shown.length && (voices.some(isPaimon) || !matchesPaimon(query) || (!!group && group !== '原神') || (!!view && view !== 5)) && (
             <p className="empty-copy">{t('没有匹配的声线。', 'No matching voices.')}</p>
           )}
         </div>

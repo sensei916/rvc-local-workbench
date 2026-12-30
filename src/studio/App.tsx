@@ -47,6 +47,7 @@ import {
 } from 'lucide-react'
 import { adapter } from '../adapters'
 import { canLegacyInstall, legacyInstallOffer } from '../engine/assets/legacy-install'
+import { isPaimon } from '../engine/assets/paimon'
 import { English, useT, clock, fmt } from '../i18n'
 import { Power, GlassStyles } from '../components/glass'
 import { GlassLens } from '../components/liquid-glass/glass-lens'
@@ -909,7 +910,7 @@ function App({ lang }: { lang: () => void }) {
     void run(
       async (task) => {
         try {
-          if (canLegacyInstall(v) && !v.status?.installed && !v.status?.downloadable) {
+          if ((canLegacyInstall(v) || isPaimon(v)) && !v.status?.installed && !v.status?.downloadable) {
             const info = await e.getCacheStatus()
             const offer = legacyInstallOffer(v, info.items)
             if (!(await approve(offer.plan, task.signal)))

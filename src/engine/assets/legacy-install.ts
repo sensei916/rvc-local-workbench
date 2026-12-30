@@ -5,6 +5,7 @@ import { catalog, type Permit } from './authorization'
 import { defaultMirrors } from './download'
 import { pinned } from '../store'
 import publisherPins from './publisher-pins.json'
+import { isPaimon } from './paimon'
 import type { DownloadConsent, Voice } from '../../contracts/engine'
 
 export function canLegacyInstall(v: Voice) {
@@ -13,16 +14,17 @@ export function canLegacyInstall(v: Voice) {
 }
 
 export function legacyInstallOffer(v: Voice, items: { key: string; hash: string; size: number; authorized?: boolean }[]) {
-  if (!canLegacyInstall(v)) throw Error('PUBLIC REVISION · ' + v.id)
-  const r = catalog.get(v.id)!
-  const keys = [...r.dependencies, r.network.key, r.index.key]
-  const all = [...new Set([...keys, r.songDependency])]
+  if (!canLegacyInstall(v) && !isPaimon(v)) throw Error('PUBLIC REVISION · ' + v.id)
+  const r = catalog.get(v.id)
+  // A privately imported Paimon pack already contains its exact voice and index.
+  // Only the same common base models may be downloaded, never the private package.
+  const keys = r ? [...r.dependencies, r.network.key, r.index.key] : ['rmvpe.onnx', 'hubert.onnx']
+  const all = [...new Set([...keys, r?.songDependency ?? 'Kim_Vocal_2.onnx'])]
   const sizes: Record<string, number | null | undefined> = {
     ...publisherPins.bytes,
     'hubert-v1.onnx': 293421166,
     'hubert-base-japanese.onnx': 377747791,
-    [r.network.key]: r.network.bytes,
-    [r.index.key]: r.index.bytes,
+    ...(r ? { [r.network.key]: r.network.bytes, [r.index.key]: r.index.bytes } : {}),
   }
   for (const key of all) {
     if (!/^[0-9a-f]{64}$/.test(pinned[key] ?? '')) throw Error('DIGEST · ' + key)
