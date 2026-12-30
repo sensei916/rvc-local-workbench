@@ -7,7 +7,7 @@ export type VoiceStatus = {
   downloadable: boolean
   reason: string
   revision: string
-  rights: 'pending' | 'personal'
+  rights: 'pending' | 'personal' | 'original'
   reviewed: boolean
 }
 export type Voice = {
@@ -139,11 +139,35 @@ export type Capture = {
 }
 export type Format = 'mp3' | 'wav' | 'wav16' | 'wav24'
 export type MediaSupport = Partial<Record<'webm' | 'mp4' | 'flac' | 'opus', string>>
+export type ModelSpec = {
+  engine: 'AFM1' | 'RVC'
+  revision: string
+  nativeRate: number
+  encoder: string
+  pitch: string
+  dynamicFrames: boolean | 'inspect'
+  inputs: string[]
+  outputs: string[]
+  retrieval: number
+  precision: 'FP32'
+  backends: string[]
+  licenses: string[]
+  bytes?: number
+  parts?: number
+  conditional: string[]
+  estimateMiB: number
+}
 export interface VoiceStudioAdapter {
+  describeModel?(voice: Voice): ModelSpec
+  installVoice?(
+    voice: Voice,
+    approve: (plan: DownloadConsent, signal?: AbortSignal) => Promise<boolean>,
+    task?: Task,
+  ): Promise<void>
   inspectEncoders?(width?: number, height?: number, channels?: number): Promise<MediaSupport>
   exportEncoded?(input: AudioBuffer, format: 'opus' | 'flac', task?: Task): Promise<Blob>
   getCapabilities(): {
-    version?: 2
+    version?: 2 | 3
     threads?: number
     wasm?: boolean
     features?: {
@@ -185,7 +209,8 @@ export interface VoiceStudioAdapter {
     bytes: number
   }>
   clearCache(): Promise<void>
-  preloadBaseModels(opts?: Task): Promise<void>
+  inspectBaseAssets?(task?: Task): Promise<DownloadConsent | null>
+  preloadBaseModels(opts?: Task & DownloadLimit): Promise<void>
   inspectProjectAssets?(ids: string[], song: boolean, task?: Task): Promise<DownloadConsent | null>
   inspectConversionAssets(
     req: Request,
@@ -203,6 +228,7 @@ export interface VoiceStudioAdapter {
   exportModelPackage(id: string): Promise<Blob>
   getPreviewAudio(id: string, opts?: Task): Promise<Blob>
   setPreviewAudio(id: string, input: AudioBuffer, opts?: Task): Promise<void>
+  recordTake?: typeof import('../engine/runtime/take').openTake
   recordMicrophone(
     opts?: Task & { onLevel?: (level: number, time: number) => void },
   ): Promise<Capture>

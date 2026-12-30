@@ -9,7 +9,7 @@ import sys
 report = json.loads(pathlib.Path(sys.argv[1]).read_text())
 folder = pathlib.Path(os.environ.get("EVIDENCE", "test-results"))
 expected = float(sys.argv[2]) if len(sys.argv) > 2 else 1.6
-types = {"mp4": "mp4", "webm": "webm", "opus": "ogg", "mp3": "mp3", "flac": "flac", "wav16": "wav"}
+types = {"mp4": "mp4", "webm": "webm", "opus": "ogg", "mp3": "mp3", "flac": "flac", "wav16": "wav", "wav24": "wav", "wav": "wav"}
 details = {}
 for fmt, info in report["formats"].items():
     if not info["supported"]:
@@ -40,13 +40,13 @@ for fmt, info in report["formats"].items():
         if kind == "audio":
             assert int(stream["sample_rate"]) == 48000 and stream["channels"] == 2
         # MP3/Opus encoder priming can add a final packet.
-        assert abs(duration - expected) <= (0.0001 if fmt in ("wav16", "flac") else 0.05), (fmt, stream, last)
+        assert abs(duration - expected) <= (0.0001 if fmt in ("wav", "wav16", "wav24", "flac") else 0.05), (fmt, stream, last)
         streams[kind] = dict(stream, packets=len(sequential), endSeconds=end)
     assert set(streams) == ({"audio", "video"} if fmt in ("mp4", "webm") else {"audio"})
     subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-threads", "1", "-i", str(path), "-f", "null", "-"], check=True)
     pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-map", "0:a:0", "-f", "f32le", "-"])
     frames = len(pcm) // 8
-    assert abs(frames - 48000 * expected) <= (0.1 if fmt in ("wav16", "flac") else 2400)
+    assert abs(frames - 48000 * expected) <= (0.1 if fmt in ("wav", "wav16", "wav24", "flac") else 2400)
     details[fmt] = {"decodedFrames":frames, "sha256": info["sha256"], "container": data["format"]["format_name"],
                     "streams": streams, "decode": "ok"}
 print(json.dumps({"seconds": expected, "formats": details}, indent=2))

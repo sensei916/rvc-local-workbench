@@ -1,0 +1,307 @@
+{
+  "arona": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "arisu": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "shiroko": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "hoshino": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "yuuka": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "hina": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "noa": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "koharu": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "momoi": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "midori": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "reisa": {
+    "pieces": 6,
+    "ppri": 341008,
+    "dimension": 768
+  },
+  "yuzu": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "toki": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "asuna": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "aru": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "kirara": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "koyuki": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "kayoko": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "seia": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "mika": {
+    "pieces": 6,
+    "ppri": 187408,
+    "dimension": 768
+  },
+  "gojo": {
+    "pieces": 6,
+    "ppri": 61456,
+    "dimension": 768
+  },
+  "sukuna": {
+    "pieces": 6,
+    "ppri": 147472,
+    "dimension": 768
+  },
+  "geto": {
+    "pieces": 6,
+    "ppri": 52240,
+    "dimension": 768
+  },
+  "toji": {
+    "pieces": 6,
+    "ppri": 156688,
+    "dimension": 768
+  },
+  "megumi": {
+    "pieces": 6,
+    "ppri": 107536,
+    "dimension": 768
+  },
+  "key": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "nonomi": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "serika": {
+    "pieces": 6,
+    "ppri": 199696,
+    "dimension": 768
+  },
+  "ayane": {
+    "pieces": 6,
+    "ppri": 589840,
+    "dimension": 768
+  },
+  "maki": {
+    "pieces": 6,
+    "ppri": 177168,
+    "dimension": 256
+  },
+  "serina": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "hifumi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "hasumi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "tsurugi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "suzumi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "airi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "yoshimi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "hanae": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "mashiro": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "azusa": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "hanako": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "natsu": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "mari": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "kazusa": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "ui": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "hinata": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "mine": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "sakurako": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "nagisa": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 256
+  },
+  "ichika": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "hikari": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "nozomi": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "akane": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "ako": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "haruna": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "himari": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "iori": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "karin": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "miyako": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "mutsuki": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  },
+  "rio": {
+    "pieces": 6,
+    "ppri": null,
+    "dimension": 768
+  }
+}

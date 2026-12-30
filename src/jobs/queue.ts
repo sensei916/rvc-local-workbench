@@ -1,4 +1,6 @@
 import type { VoiceStudioAdapter, Update } from '../contracts/engine'
+import { pressureNotice } from './scheduler'
+import { lockResource, isLeased, tabOwner } from '../projects/ownership'
 import { studioDB, save } from '../projects/store'
 import { renderProject, type RenderHooks } from './graph'
 import { uid, validateProject, type Project, type Bounce } from '../timeline/model'
@@ -12,6 +14,8 @@ export type Job = {
   marks: string[]
   progress?: Update
   error?: string
+  owner?: string
+  otherTab?: boolean
   result?: Bounce
 }
 type Hook = {
@@ -41,12 +45,21 @@ export class Queue {
   }
   private async persist(j: Job) {
     const d = await studioDB()
-    await d.put('jobs', { ...j, progress: undefined }, j.id)
+    if (j.otherTab) return
+    const tx = d.transaction(['leases', 'jobs'], 'readwrite')
+    const live = await tx.objectStore('leases').get('job/' + j.id)
+    if (live && live.owner !== tabOwner() && live.expires > Date.now()) throw Error('JOB OWNED')
+    await tx.objectStore('jobs').put({ ...j, progress: undefined, otherTab: undefined }, j.id)
+    await tx.done
   }
   async restore() {
     const d = await studioDB()
     this.jobs = await d.getAll('jobs')
     for (const j of this.jobs) {
+      if (j.state === 'running' && (await isLeased('job/' + j.id, tabOwner()))) {
+        j.otherTab = true
+        continue
+      }
       if (j.state === 'running' || j.state === 'queued') {
         j.state = 'paused'
         await this.persist(j)
@@ -74,6 +87,10 @@ export class Queue {
   async act(id: string, action: 'cancel' | 'pause' | 'resume' | 'first' | 'remove') {
     const j = this.jobs.find((j) => j.id === id)
     if (!j) return
+    if (j.otherTab || (await isLeased('job/' + j.id, tabOwner()))) {
+      this.hooks.warn('JOB OWNED')
+      return
+    }
     if (action === 'remove') {
       if (j.state === 'running' || this.current?.job === j) return
       await (await studioDB()).delete('jobs', j.id)
@@ -115,13 +132,39 @@ export class Queue {
     this.current = { job: j, controller }
     j.state = 'running'
     this.emit()
-    void this.execute(j, controller)
-      .catch((err) => this.hooks.warn(String(err)))
+    void this.acquireAndRun(j, controller)
+      .catch((err) => {
+        j.state = 'paused'
+        j.error = String(err)
+        const pressure = pressureNotice(err)
+        if (pressure) this.hold = true
+        this.hooks.warn(pressure ?? String(err))
+      })
       .finally(() => {
         this.current = undefined
         this.emit()
         this.pump()
       })
+  }
+  private async acquireAndRun(j: Job, controller: AbortController) {
+    const release = await lockResource('job/' + j.id)
+    if (!release) {
+      j.otherTab = true
+      throw Error('JOB OWNED')
+    }
+    try {
+      if (controller.signal.aborted) return
+      const saved: Job = await (await studioDB()).get('jobs', j.id)
+      if (!saved || saved.state === 'done' || saved.state === 'cancelled') {
+        if (saved) Object.assign(j, saved)
+        else j.state = 'cancelled'
+        return
+      }
+      j.owner = tabOwner()
+      await this.execute(j, controller)
+    } finally {
+      await release()
+    }
   }
   private async execute(j: Job, controller: AbortController) {
     try {
@@ -156,12 +199,11 @@ export class Queue {
       } else if ((e as Error).name === 'AbortError') j.state = 'cancelled'
       else {
         j.error = String(e).slice(0, 500)
-        j.state = 'failed'
-        this.hooks.warn(j.error)
-      }
-      if (/QuotaExceeded|MEMORY|out of memory/i.test(String(e))) {
-        this.hold = true
-        this.hooks.warn('QUEUE MEMORY')
+        const pressure = pressureNotice(e)
+        j.state =
+          pressure || /WORKER (LOST|TIMEOUT)|WORKER_MESSAGE/i.test(j.error) ? 'paused' : 'failed'
+        if (pressure) this.hold = true
+        this.hooks.warn(pressure ?? j.error)
       }
     }
     await this.persist(j)

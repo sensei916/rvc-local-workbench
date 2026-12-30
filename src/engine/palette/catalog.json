@@ -1,0 +1,16 @@
+{
+  "aurora-lumen": {
+    "key": "aurora-lumen.afm",
+    "hash": "e2e931193a14b3ac5dbc081abf657910a05c0261c110424ba727d2324a43c9cd",
+    "bytes": 87072,
+    "pieces": 11,
+    "index": 0
+  },
+  "aurora-amber": {
+    "key": "aurora-amber.afm",
+    "hash": "867096ffd6c655e38c85e6f027c14da813610f0b085f7c263107c52a9bbb6613",
+    "bytes": 87072,
+    "pieces": 11,
+    "index": 1
+  }
+}

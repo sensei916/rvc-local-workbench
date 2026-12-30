@@ -108,9 +108,12 @@ const query = new URLSearchParams(location.search)
 const firstDemo =
   query.has('demo') || (!query.has('rvc') && saved('mode', 'rvc') === 'demo')
 // Browser storage displays binary units elsewhere; download estimates use decimal MB/GB.
-const transferSize = (bytes: number) => bytes >= 1e9
-  ? (bytes / 1e9).toFixed(2) + ' GB'
-  : (bytes / 1e6).toFixed(bytes < 100e6 ? 1 : 0) + ' MB'
+const transferSize = (bytes: number) => {
+  if (bytes < 1000) return bytes + ' B'
+  if (bytes < 1e6) return (bytes / 1e3).toFixed(1) + ' KB'
+  if (bytes < 1e9) return (bytes / 1e6).toFixed(bytes < 100e6 ? 1 : 0) + ' MB'
+  return (bytes / 1e9).toFixed(2) + ' GB'
+}
 const mirrors = (v: string) => (v === 'local' ? [] : v ? [v] : undefined)
 selectEngine(firstDemo,saved('offline','true')==='true'?[]:undefined)
 type Panel =
@@ -138,7 +141,7 @@ function Studio({ toggle }: { toggle: () => void }) {
     [mirror, source] = useState(saved('offline','true')==='true'?'local':''),
     [modelConsent, showConsent] = useState<DownloadConsent | null>(null),
     [modelIssue, reportModelIssue] = useState(''),
-    [modelRetry, offerModelRetry] = useState<'convert' | 'full' | 'auto'>(),
+    [modelRetry, offerModelRetry] = useState<'convert' | 'full' | 'auto' | 'base'>(),
     [checkingModels, setCheckingModels] = useState(false),
     [voices, library] = useState<Voice[]>([]),
     [id, pick] = useState(saved('voice', 'arona')),
@@ -275,7 +278,7 @@ function Studio({ toggle }: { toggle: () => void }) {
     gain({})
     mark(false)
   }
-  const run = async (fn: Parameters<Run>[0], retry?: 'convert' | 'full' | 'auto') => {
+  const run = async (fn: Parameters<Run>[0], retry?: 'convert' | 'full' | 'auto' | 'base') => {
     if (job.current) return
     const ac = new AbortController()
     job.current = ac
@@ -293,10 +296,16 @@ function Studio({ toggle }: { toggle: () => void }) {
       ac.signal.throwIfAborted()
     } catch (e) {
       const failure = String(e)
-      if (/MODEL SOURCE (NOT PUBLISHED|AVAILABILITY UNKNOWN)|LOCAL MODELS MISSING|SOURCE (METADATA )?UNAVAILABLE|MODEL DOWNLOAD NOT APPROVED|MODEL FETCH FAILED/.test(failure)) {
-        reportModelIssue(message(e, t))
-        if (/MODEL SOURCE |SOURCE (METADATA )?UNAVAILABLE/.test(failure)) offerModelRetry(retry)
-      } else if (!/Abort/.test(failure)) notify(message(e, t))
+      if (ac.signal.aborted || /AbortError/.test(failure)) throw e
+      const remote = /MODEL SOURCE |SOURCE (METADATA )?UNAVAILABLE|MODEL FETCH FAILED|HTTP \d{3}|(?:TIMEOUT|FETCH|INCOMPLETE) · /.test(failure)
+      const approval = /LOCAL MODELS MISSING|MODEL DOWNLOAD NOT APPROVED|LICENSE PENDING|UNAPPROVED SOURCE|RIGHTS REQUIRED/.test(failure)
+      if ((retry && (remote || approval)) || /MODEL SOURCE |LOCAL MODELS MISSING|SOURCE (METADATA )?UNAVAILABLE|MODEL DOWNLOAD NOT APPROVED|MODEL FETCH FAILED/.test(failure)) {
+        const item = failure.match(/(?:models\/)?[a-z\d_./-]+\.(?:onnx|bin|json)\b/i)?.[0]?.slice(-110)
+        const status = failure.match(/HTTP \d{3}|TIMEOUT|INCOMPLETE|FETCH/)?.[0]
+        const detail = message(e, t)
+        reportModelIssue([detail, status, item && !detail.includes(item) ? item : ''].filter(Boolean).join(' · '))
+        if (remote) offerModelRetry(retry)
+      } else notify(message(e, t))
       throw e
     } finally {
       job.current = null
@@ -328,6 +337,24 @@ function Studio({ toggle }: { toggle: () => void }) {
     return detail.keys
   }
   const act: Run = (fn) => run(fn).catch(() => {})
+  const preloadBases = () => {
+    if (job.current) return
+    show(undefined)
+    reportModelIssue('')
+    void run(async (task) => {
+      const e = engine()
+      if (!e.inspectBaseAssets) throw Error('SOURCE UNAVAILABLE')
+      const allowedModelDownloads = await approveFor(e.inspectBaseAssets(task), task)
+      task.signal?.throwIfAborted()
+      // The adapter rechecks access after confirmation, including local-only
+      // policy. It never receives authority for a file omitted from the plan.
+      await e.preloadBaseModels({ ...task, allowedModelDownloads })
+      task.signal?.throwIfAborted()
+      await refresh()
+      show('models')
+      notify(t('基础组件已保存在本机', 'Base components are on this device'))
+    }, 'base').catch(() => {})
+  }
   const choose = (x: Voice) => {
     reportModelIssue('')
     if (compare) {
@@ -1205,7 +1232,7 @@ function Studio({ toggle }: { toggle: () => void }) {
                   <ShieldCheck />
                   {t(
                     '音频仅在本机处理 · 可导入自有模型，或体验免模型演示',
-                    'On-device audio · Download models on first use or try Demo',
+                    'On-device audio · Import licensed files or try Demo',
                   )}
                   <ChevronRight />
                 </button>
@@ -1227,20 +1254,24 @@ function Studio({ toggle }: { toggle: () => void }) {
                 </small>
               )}
               {!demo && !!runtimeVoices.length && (
-                <small className="subtleHelp" data-voice-validation={isRuntimeVerified ? 'verified' : 'pending'}>
+                <small className="subtleHelp" data-voice-validation={isRuntimeVerified ? 'historical' : 'pending'}>
                   {isRuntimeVerified
-                    ? t('所选声线已通过浏览器变声、试听及原采样率 WAV 导出实测。',
-                      'Selected voices passed browser conversion, playback and native-rate WAV export.')
-                    : t('部分版本待验证，许可状态请查看模型库。',
+                    ? t('该版本有历史技术记录。授权、安装和本机试算需另行确认。',
+                      'Historical test only. Check permission, installation and a local trial separately.')
+                    : t('部分声线缺少历史记录。使用前请确认授权并导入完整文件。',
                       'At least one selected revision is not browser-tested. File availability does not establish inference compatibility.')}
                 </small>
               )}
             </section>
-            {!!modelIssue && !demo && (
+            {!!modelIssue && (
               <section className="modelIssue motion-enter" role="status">
-                <div><strong>{t('没有开始下载', 'Download not available')}</strong><span>{modelIssue}</span></div>
-                {modelRetry && <button className="link" disabled={locked || !input}
-                  onClick={() => modelRetry === 'auto' ? void auto() : void go(modelRetry === 'full').catch(() => {})}>
+                <div><strong>{t('模型尚未就绪', 'Model files not ready')}</strong><span>{modelIssue}</span></div>
+                {modelRetry && <button className="link" disabled={locked || (!input && modelRetry !== 'base')}
+                  onClick={() => {
+                    if (modelRetry === 'base') preloadBases()
+                    else if (modelRetry === 'auto') void auto()?.catch(() => {})
+                    else void go(modelRetry === 'full').catch(() => {})
+                  }}>
                   {t('重试检查', 'Retry check')}
                 </button>}
                 <button className="link" onClick={() => open('models')}>{t('导入已授权模型', 'Import authorized models')}</button>
@@ -1354,10 +1385,11 @@ function Studio({ toggle }: { toggle: () => void }) {
             {panel === 'model-download' && modelConsent && (
               <div className="modelConsent">
                 <p>
-                  {t('下载所选声线和当前预设所需的全部模型。完成后会自动继续本次操作，音频只在本机处理，不会上传。',
-                    'Download the selected voice and all dependencies for this operation. It resumes automatically, and your audio stays on this device.')}
+                  {t('将下载下列缺少的文件。完成后自动继续本次操作，音频只在本机处理，不会上传。',
+                    'Download the missing files below and resume this operation. Audio stays on this device.')}
                 </p>
                 <div className="readout">
+                  <div>{modelConsent.keys.join(' · ')}</div>
                   <div>{modelConsent.sources?.join(' · ')}</div>
                   <div>{modelConsent.licenses?.join(' · ')}</div>
                   {t('缺少 ', 'Missing ')}{modelConsent.keys.length}{t(' 项模型资源', ' model resources')}
@@ -1407,8 +1439,8 @@ function Studio({ toggle }: { toggle: () => void }) {
                             'Pitch effects for the workflow. No voice weights required.',
                           )
                         : t(
-                            '用真实模型转换，请确保拥有授权。首次可能下载超过 1 GB。',
-                            'Convert with authorized models. First download may exceed 1 GB.',
+                            '使用已获授权的模型。历史声线需要自行导入合法文件。',
+                            'Import files you are licensed to use for legacy voices.',
                           )}
                     </span>
                   </button>
@@ -1455,6 +1487,7 @@ function Studio({ toggle }: { toggle: () => void }) {
                 }}
                 demo={demo}
                 switchDemo={() => setup(!demo)}
+                preload={preloadBases}
               />
             )}
             {panel === 'advanced' && (

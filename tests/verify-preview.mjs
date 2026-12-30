@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 const dir = resolve(process.argv[2] || 'test-results/Preview')
-const url = 'http://127.0.0.1:41872/studio-next/'
-const manifest = JSON.parse(readFileSync(join(dir, 'studio-next', 'offline-assets.json'), 'utf8'))
+const url = 'http://127.0.0.1:41872/studio-3/'
+const manifest = JSON.parse(readFileSync(join(dir, 'studio-3', 'offline-assets.json'), 'utf8'))
 const sha = (b) => createHash('sha256').update(b).digest('hex')
 const results = []
 for (const cmd of ['node', 'native']) {
@@ -34,7 +34,7 @@ for (const cmd of ['node', 'native']) {
       const data = new Uint8Array(await response.arrayBuffer())
       assert.equal(
         sha(data),
-        file.sha256 || sha(readFileSync(join(dir, 'studio-next', file.name))),
+        file.sha256 || sha(readFileSync(join(dir, 'studio-3', file.name))),
         file.name,
       )
       const type = response.headers.get('content-type')
@@ -52,7 +52,7 @@ for (const cmd of ['node', 'native']) {
       site: manifest.release,
       files: checked.length,
       verified: true,
-      path: '/studio-next/',
+      path: '/studio-3/',
     })
     if (cmd === 'native' && process.env.VERIFY_OFFLINE === '1') {
       const c = spawn(process.execPath, ['tests/pwa-browser.mjs'], {

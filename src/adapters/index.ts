@@ -1,3 +1,4 @@
+import { withAurora } from './aurora'
 import { allPermits, registerPermits, revokePermits } from '../engine/assets/authorization'
 import { runtimeInfo, probeGPU } from '../engine/runtime/capabilities'
 import { createLocalRvcEngine, localRvcEngine } from './localRvcEngine'
@@ -8,10 +9,10 @@ export function installLocalEngine(register: (e: typeof localRvcEngine) => void)
   register(localRvcEngine)
 }
 let supported: boolean | undefined
-export function adapter(mirrors?: string[]): VoiceStudioAdapter {
+export function adapter(mirrors?: string[], extended = true): VoiceStudioAdapter {
   const e = createLocalRvcEngine({ mirrors })
   let measuredVideo: string[] = []
-  return {
+  const base: VoiceStudioAdapter = {
     ...e,
     probeGPU,
     authorizeSources: registerPermits,
@@ -52,6 +53,7 @@ export function adapter(mirrors?: string[]): VoiceStudioAdapter {
     convertSong: (r) => e.convert({ ...r, mode: 'song' }),
     convertChorus: (r) => e.convert({ ...r, mode: 'chorus' }),
   }
+  return extended ? withAurora(base) : base
 }
 let current: VoiceStudioAdapter
 export function registerEngineAdapter(a: VoiceStudioAdapter) {
@@ -62,6 +64,6 @@ export function engine() {
   return current
 }
 export function selectEngine(demo: boolean, mirrors?: string[]) {
-  const real = adapter(mirrors)
+  const real = adapter(mirrors, false)
   return registerEngineAdapter(demo ? mockEngine(real) : real)
 }

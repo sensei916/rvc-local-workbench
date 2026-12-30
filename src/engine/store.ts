@@ -1,3 +1,4 @@
+import { storeBinary, isBinary } from '../projects/binary'
 import { checkedZip } from './assets/zip'
 import {
   isPrivateBase,
@@ -16,7 +17,7 @@ import { download, inspectDownload, sha, type AssetOptions } from './assets/down
 import { validateSignature } from './assets/signature'
 import { clearDownloadParts } from './assets/download-cache'
 import publisherPins from './assets/publisher-pins.json'
-import { openDB } from 'idb'
+import { isolated } from '../projects/database'
 import { zipSync, strFromU8, strToU8 } from 'fflate'
 import facts from '../facts.json'
 import { codebook } from './pitch'
@@ -79,12 +80,9 @@ for (const v of voices) {
   if (v.hash) pinned[modelKey(v)] = v.hash
   if (v.retrieval) pinned[bookKey(v)] = v.retrieval
 }
-const db = () =>
-  openDB('vela-studio-preview-models', 1, {
-    upgrade(db) {
-      for (const name of ['files', 'details', 'custom']) db.createObjectStore(name)
-    },
-  })
+const db = isolated('vela-aurora-models-v3', 'vela-studio-preview-models', (db) => {
+  for (const name of ['files', 'details', 'custom']) db.createObjectStore(name)
+})
 type Info = Binding
 export async function cacheInfo() {
   const d = await db()
@@ -110,10 +108,11 @@ async function save(key: string, blob: Blob, expected?: string, signal?: AbortSi
     const v = voices.find((v) => modelKey(v) === key)
     validateSignature(data, key, v ? (v.encoder === 'hubert-v1.onnx' ? 256 : 768) : undefined, !!v)
   }
+  const value = await storeBinary(blob, data)
   signal?.throwIfAborted()
   const tx = (await db()).transaction(['files', 'details'], 'readwrite')
   await Promise.all([
-    tx.objectStore('files').put(blob, key),
+    tx.objectStore('files').put(value, key),
     tx.objectStore('details').put({ key, size: blob.size, hash }, key),
     tx.done,
   ])
@@ -123,9 +122,9 @@ export async function local(key: string, access?: Access): Promise<ArrayBuffer> 
   const logical = key
   key = access?.map[logical] ?? logical
   const d = await db(),
-    blob: Blob = await d.get('files', key)
-  if (!blob) throw Error('MISSING · ' + key)
-  const a = await blob.arrayBuffer(),
+    blob = await d.get('files', key)
+  if (!isBinary(blob)) throw Error('MISSING · ' + key)
+  const a = blob instanceof Blob ? await blob.arrayBuffer() : blob.data,
     hash = await sha(a)
   if (
     hash !== (await d.get('details', key))?.hash ||
@@ -162,7 +161,7 @@ async function missing(keys: string[], opts: AssetOptions) {
         const [detail, blob] = await Promise.all([d.get('details', key), d.get('files', key)])
         const pin = opts.pins?.[key] || pinned[key]
         return detail &&
-          blob instanceof Blob &&
+          isBinary(blob) &&
           blob.size === detail.size &&
           (!pin || detail.hash === pin)
           ? null
@@ -191,7 +190,7 @@ export async function getAccess(
       .filter((k) => !plan.needed.includes(k))
       .map(async (k) => {
         const file = await d.get('files', plan.map[k])
-        if (!(file instanceof Blob) || file.size !== plan.sizes?.[k]) throw Error('MISSING · ' + k)
+        if (!isBinary(file) || file.size !== plan.sizes?.[k]) throw Error('MISSING · ' + k)
       }),
   )
   return plan
@@ -483,8 +482,10 @@ export async function importModels(
     }
   }
   const d = await db()
+  const values = []
+  for (const { blob, item } of staged) values.push({ blob: await storeBinary(blob), item })
   const tx = d.transaction(['files', 'details', 'custom'], 'readwrite')
-  for (const { blob, item } of staged) {
+  for (const { blob, item } of values) {
     await tx.objectStore('files').put(blob, item.key)
     await tx.objectStore('details').put(item, item.key)
   }

@@ -58,16 +58,19 @@ export async function sha(a: ArrayBuffer) {
 }
 function safe(path: string) {
   if (
-    !/^models\/[a-z0-9._/-]+\.(json|bin|onnx|wav|mp3|ogg)$/i.test(path) ||
+    !/^models\/[a-z0-9._/-]+\.(json|bin|onnx|wav|mp3|ogg|afm)$/i.test(path) ||
     path.includes('..') ||
     path.includes('//')
   )
     throw Error('PATH')
 }
 class RateLimitError extends Error {
-  constructor(readonly until: number) {
+  constructor(
+    readonly until: number,
+    resource?: string,
+  ) {
     const seconds = Math.max(1, Math.ceil((until - Date.now()) / 1000))
-    super('HTTP 429 · Retry-After ' + seconds + 's')
+    super('HTTP 429 · Retry-After ' + seconds + 's' + (resource ? ' · ' + resource : ''))
   }
 }
 function retryUntil(value: string | null) {
@@ -124,9 +127,9 @@ async function get(
       referrerPolicy: 'no-referrer',
       redirect: 'error',
     })
-    if (onRateLimit && r.status === 429) {
+    if (r.status === 429) {
       const until = retryUntil(r.headers.get('Retry-After'))
-      onRateLimit(until)
+      onRateLimit?.(until)
       await saveDownloadCooldown(base.origin, until)
       throw new RateLimitError(until)
     }
@@ -144,7 +147,8 @@ async function get(
       let item: ReadableStreamReadResult<Uint8Array>
       try {
         item = await reader.read()
-        if (item.done && length && total < length && ranges) throw Error('INCOMPLETE')
+        if (item.done && length && total !== length && !r.headers.get('content-encoding'))
+          throw Error('INCOMPLETE · ' + path)
       } catch (e) {
         if (
           !onRateLimit ||
@@ -190,6 +194,13 @@ async function get(
       parts.push(value as Uint8Array<ArrayBuffer>)
     }
     return new Blob(parts)
+  } catch (e) {
+    opts.signal?.throwIfAborted()
+    if (e instanceof RateLimitError) throw new RateLimitError(e.until, path)
+    if (c.signal.reason?.name === 'TimeoutError')
+      throw new DOMException('TIMEOUT · ' + path, 'TimeoutError')
+    if (e instanceof TypeError) throw Error('FETCH · ' + path)
+    throw e
   } finally {
     clearTimeout(timer!)
     opts.signal?.removeEventListener('abort', stop)
@@ -287,6 +298,7 @@ async function firstOf<T>(roots: URL[], opts: Options, work: (base: URL) => Prom
     try {
       return await work(b)
     } catch (e) {
+      if (e instanceof RateLimitError) throw e
       last = e
     }
   }
@@ -299,8 +311,21 @@ async function downloadPlan(
   pins: Record<string, string>,
   opts: Options,
 ) {
+  keys = [...new Set(keys)]
+  if (opts.allowedKeys && keys.some((k) => !opts.allowedKeys!.includes(k)))
+    throw Error('MODEL DOWNLOAD NOT APPROVED')
   const roots = approvedRoots(urls)
   if (!roots.length) throw Error('LOCAL MODELS MISSING')
+  opts.signal?.throwIfAborted()
+  for (const base of roots) {
+    const until = await getDownloadCooldown(base.origin)
+    if (until > Date.now()) throw new RateLimitError(until)
+  }
+  const optional = (e: unknown) => {
+    if (e instanceof RateLimitError) throw e
+    opts.signal?.throwIfAborted()
+    return undefined
+  }
   const publisherSources = roots.every((r) => defaultMirrors.includes(r.href))
   const trustedPair =
     publisherSources && [official, rawMirror].every((u) => roots.some((r) => r.href === u))
@@ -312,11 +337,9 @@ async function downloadPlan(
     // The official Pages origin publishes the catalog; the publisher's Raw endpoint
     // may be the only one serving the manifest. This does not set chunk priority.
     const [catalog, manifest] = await Promise.all([
-      firstOf(roots, opts, (b) => json<Catalog>(b, 'assets/rvc-models.json')).catch(
-        () => undefined,
-      ),
+      firstOf(roots, opts, (b) => json<Catalog>(b, 'assets/rvc-models.json')).catch(optional),
       firstOf(roots, opts, (b) => json<Record<string, Resource>>(b, 'models/manifest.json')).catch(
-        () => undefined,
+        optional,
       ),
     ])
     opts.signal?.throwIfAborted()
@@ -352,7 +375,13 @@ async function probePart(base: URL, path: string, spec: Resource, opts: Options)
       referrerPolicy: 'no-referrer',
       redirect: 'error',
     })
-    if (r.status === 404 || r.status === 410) return { available: false }
+    if (r.status === 429) {
+      const until = retryUntil(r.headers.get('Retry-After'))
+      await saveDownloadCooldown(base.origin, until)
+      throw new RateLimitError(until)
+    }
+    if (r.status === 404 || r.status === 410)
+      return { available: false, reason: 'HTTP ' + r.status }
     // A SPA fallback or blocked HEAD is not a model hit. Do not use GET
     // or Range here; only the user can authorize transfer of a model body.
     const type = r.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
@@ -370,11 +399,12 @@ async function probePart(base: URL, path: string, spec: Resource, opts: Options)
     const exactSingleSize =
       bytes !== undefined && spec.chunks.length === 1 && bytes === spec.totalSize
     if (r.status !== 200 || badSize || (type ? !binary : !exactSingleSize))
-      return { available: null }
-    return { available: true, bytes }
-  } catch {
+      return { available: null, reason: r.status === 200 ? 'TYPE OR LENGTH' : 'HTTP ' + r.status }
+    return { available: true, bytes, reason: '' }
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e
     opts.signal?.throwIfAborted()
-    return { available: null }
+    return { available: null, reason: signal.aborted ? 'TIMEOUT' : 'NETWORK / CORS' }
   }
 }
 export async function inspectDownload(
@@ -383,6 +413,7 @@ export async function inspectDownload(
   pins: Record<string, string>,
   opts: Options,
 ): Promise<DownloadDetails> {
+  keys = [...new Set(keys)]
   const { plans, roots } = await downloadPlan(keys, urls, pins, opts)
   const checks = await Promise.all(
     plans.map(async ({ spec, paired, key }) => {
@@ -408,6 +439,7 @@ export async function inspectDownload(
         return {
           key,
           state: possible < required ? 'missing' : 'unknown',
+          reason: [...new Set(observed.map((o) => o.reason))].join(', '),
           size: 0,
         }
       }
@@ -418,9 +450,10 @@ export async function inspectDownload(
     }),
   )
   const missing = checks.find((x) => x.state === 'missing')
-  if (missing) throw Error('MODEL SOURCE NOT PUBLISHED · ' + missing.key)
+  if (missing) throw Error('MODEL SOURCE NOT PUBLISHED · ' + missing.key + ' · ' + missing.reason)
   const unknown = checks.find((x) => x.state === 'unknown')
-  if (unknown) throw Error('MODEL SOURCE AVAILABILITY UNKNOWN · ' + unknown.key)
+  if (unknown)
+    throw Error('MODEL SOURCE AVAILABILITY UNKNOWN · ' + unknown.key + ' · ' + unknown.reason)
   const sizes = checks.map((x) => x.size)
   return {
     keys,
@@ -578,11 +611,11 @@ export async function download(
           pieces[i] = part
           loaded += part.size
           done++
-          notify(Math.min(0.999, done / count), key, loaded, total)
+          notify(Math.min(0.999, total ? loaded / total : done / count), key, loaded, total)
         }
       }
       try {
-        notify(done / count, key, loaded, total)
+        notify(total ? loaded / total : done / count, key, loaded, total)
         await Promise.all(
           Array.from(
             { length: Math.min(spec.chunks.length, paired ? Math.min(2, maxWorkers) : maxWorkers) },
@@ -597,7 +630,7 @@ export async function download(
         await save(key, new Blob(pieces), expected)
         await Promise.all(commits)
         await forgetDownloadParts(partKeys)
-        notify(done / count, key, loaded, total)
+        notify(total ? loaded / total : done / count, key, loaded, total)
         break
       } catch (e) {
         abort.abort()

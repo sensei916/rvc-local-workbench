@@ -18,7 +18,9 @@ def make(name, inputs, shape, nodes, initial=()):
 
 for name, source, inp, dims, value in [
     ('rmvpe', 'mel', [1,128,'time'], [1,1500], 220.),
-    ('hubert','source',[1,1,'samples'], [1,302,768], .1)]:
+    ('hubert','source',[1,1,'samples'], [1,302,768], .1),
+    ('hubert-v1','source',[1,1,'samples'], [1,302,256], .12),
+    ('hubert-base-japanese','source',[1,1,'samples'], [1,302,768], .15)]:
     make(name,[tensor(source,inp)],dims,[h.make_node('ConstantOfShape',['shape'],['y'],value=h.make_tensor('v',T.FLOAT,[1],[value]))],[h.make_tensor('shape',T.INT64,[len(dims)],dims)])
 make('probe',[tensor('source_excitation',[1,'samples',1]),tensor('phone',[1,'T',768])],[1,'samples',1],[h.make_node('Identity',['source_excitation'],['y'])])
 make('Kim_Vocal_2',[tensor('input',[1,4,3072,256])],[1,4,3072,256],[h.make_node('Identity',['input'],['y'])])

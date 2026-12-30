@@ -14,6 +14,7 @@ const root = 'dist'
 const licenseDir = join(root, 'licenses')
 mkdirSync(licenseDir, { recursive: true })
 const legal = [
+  ['AFM1-NOTES.md','AFM1 · 原创合成音色来源、用途及训练方法'],
   ['MPL-2.0.txt', 'Mediabunny · MPL 2.0'],
   ['GPL-3.txt', 'GNU GPL 3 · eSpeak NG'],
   ['espeak-build.md', 'eSpeak NG · 对应源代码与构建路径'],
@@ -37,7 +38,7 @@ const links = legal
   .join('\n')
 writeFileSync(
   join(licenseDir, 'index.html'),
-  '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Vela Studio 2.0 · 软件许可</title><style>body{margin:7vh auto;padding:0 24px;max-width:680px;color:#19213d;background:#f4f7ff;font:16px/1.8 system-ui}a{color:#4833b7}li{margin:.6rem 0}</style><main><a href="../">← Vela Studio</a><h1>软件许可与出处</h1><p>软件和运行时许可不授予任何声线权重、训练材料或录音的使用权。此版本仅附目录元数据。</p><ul>' +
+  '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Vela Studio 3.0 · 软件许可</title><style>body{margin:7vh auto;padding:0 24px;max-width:680px;color:#19213d;background:#f4f7ff;font:16px/1.8 system-ui}a{color:#4833b7}li{margin:.6rem 0}</style><main><a href="../">← Vela Studio</a><h1>软件许可与出处</h1><p>软件和运行时许可不授予任何声线权重、训练材料或录音的使用权。旧角色仅附目录元数据。可选的 AFM1 音色仅使用本项目的数学合成训练数据。</p><ul>' +
     links +
     '</ul><p>开发和构建信息随同版本完整源码包提供。第三方模块保留各自许可。<a href="https://github.com/Vanilagy/mediabunny/tree/v1.66.8" rel="noreferrer">Mediabunny 1.66.8 对应源代码</a>。项目所有者尚未在本包中授予新的对外再许可。</p></main></html>',
 )

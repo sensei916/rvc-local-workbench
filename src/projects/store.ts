@@ -1,28 +1,12 @@
-import { openDB } from 'idb'
 import { sha } from '../engine/assets/download'
-import { wav, readNative } from '../engine/mix/wave'
+import { dir, shaView, cleanOrphans, type Slot } from './files'
+export { writeBlob, loadBlob, verifiedBlob, exists, type Slot } from './files'
+export { persistTrack, loadTrack } from './pcm'
 import type { Track } from '../engine/dsp'
 import { validSource, validateProject, uid, type Session, type Source } from '../timeline/model'
-let connection: ReturnType<typeof openDB> | undefined
-export const studioDB = () =>
-  (connection ??= openDB('vela-resonance-projects', 1, {
-    upgrade(d) {
-      for (const name of [
-        'projects',
-        'checkpoints',
-        'assets',
-        'index',
-        'cache',
-        'cacheIndex',
-        'jobs',
-        'preferences',
-      ])
-        d.createObjectStore(name)
-    },
-    terminated() {
-      connection = undefined
-    },
-  }))
+import { studioDB } from './database'
+export { studioDB } from './database'
+import { tabOwner } from './ownership'
 export const hashText = (s: string) => sha(new TextEncoder().encode(s).buffer)
 function stable(o: unknown): unknown {
   if (Array.isArray(o)) return o.map(stable)
@@ -42,117 +26,8 @@ export function digest(o: unknown) {
 }
 export async function signalHash(t: Track) {
   const channels = []
-  for (const a of t.channels)
-    channels.push(
-      await sha(
-        a.byteOffset === 0 &&
-          a.buffer instanceof ArrayBuffer &&
-          a.buffer.byteLength === a.byteLength
-          ? a.buffer
-          : a.slice().buffer,
-      ),
-    )
+  for (const a of t.channels) channels.push(await shaView(a))
   return digest([t.rate, channels, t.channels[0].length])
-}
-export type Slot = {
-  id: string
-  size: number
-  storage: 'opfs' | 'indexeddb'
-  created: number
-  original: boolean
-}
-async function dir() {
-  const root = await navigator.storage.getDirectory()
-  return root.getDirectoryHandle('vela-resonance-v2', { create: true })
-}
-async function opfs(id: string, create = false) {
-  if (!/^[0-9a-f]{64}$/.test(id)) throw Error('ASSET NAME')
-  return (await dir()).getFileHandle(id + '.wav', { create })
-}
-export async function exists(s: Source) {
-  return !!(await (await studioDB()).getKey('index', s.id))
-}
-export async function writeBlob(blob: Blob, id: string, original: boolean) {
-  if (!/^[0-9a-f]{64}$/.test(id)) throw Error('ASSET ID')
-  const d = await studioDB()
-  const prev: Slot = await d.get('index', id)
-  if (prev && prev.size === blob.size) {
-    if (original && !prev.original) await d.put('index', { ...prev, original: true }, id)
-    try {
-      await verifiedBlob(id)
-      return
-    } catch {
-      /* a verified re-import can repair this slot */
-    }
-  }
-  let storage: Slot['storage'] = 'indexeddb'
-  if (
-    blob.size >= 4 * 1024 * 1024 &&
-    typeof globalThis.navigator?.storage?.getDirectory === 'function'
-  ) {
-    try {
-      const h = await opfs(id, true),
-        stream = await h.createWritable()
-      await blob.stream().pipeTo(stream)
-      if ((await h.getFile()).size !== blob.size) throw Error('OPFS LENGTH')
-      storage = 'opfs'
-    } catch {
-      storage = 'indexeddb'
-    }
-  }
-  const tx = d.transaction(['index', 'assets'], 'readwrite')
-  if (storage === 'indexeddb') await tx.objectStore('assets').put(blob, id)
-  await tx
-    .objectStore('index')
-    .put(
-      { id, size: blob.size, created: Date.now(), storage, original: original || !!prev?.original },
-      id,
-    )
-  await tx.done
-}
-export async function persistTrack(
-  t: Track,
-  name: string,
-  kind: Source['kind'] = 'input',
-): Promise<Source> {
-  const blob = wav(t)
-  const id = await sha(await blob.arrayBuffer())
-  const source: Source = {
-    id,
-    name: name.replace(/[\x00-\x1f]/g, ' ').slice(0, 200),
-    length: t.channels[0].length,
-    rate: t.rate,
-    channels: t.channels.length,
-    kind,
-    created: Date.now(),
-  }
-  validSource(source)
-  await writeBlob(blob, id, ['input', 'recording', 'signal', 'tts'].includes(kind))
-  return source
-}
-export async function loadBlob(id: string) {
-  const d = await studioDB(),
-    ref: Slot | undefined = await d.get('index', id)
-  if (!ref) throw Error('ASSET MISSING · ' + id.slice(0, 8))
-  const blob: Blob =
-    ref.storage === 'opfs' ? await (await opfs(id)).getFile() : await d.get('assets', id)
-  if (!blob || blob.size !== ref.size) throw Error('ASSET INCOMPLETE')
-  return blob
-}
-// Never offer a same-length but damaged cached mix to an export or cache hit.
-export async function verifiedBlob(id: string) {
-  const file = await loadBlob(id)
-  if ((await sha(await file.arrayBuffer())) !== id) throw Error('ASSET SHA-256')
-  return file
-}
-export async function loadTrack(s: Source) {
-  validSource(s)
-  const data = await (await loadBlob(s.id)).arrayBuffer()
-  if ((await sha(data)) !== s.id) throw Error('ASSET SHA-256')
-  const t = readNative(data)
-  if (t.rate !== s.rate || t.channels.length !== s.channels || t.channels[0].length !== s.length)
-    throw Error('ASSET FORMAT')
-  return t
 }
 export function sourcesOf(session: Session) {
   const all = [...session.project.sources]
@@ -164,7 +39,17 @@ export function sourcesOf(session: Session) {
       if (r.backing) all.push(r.backing)
     }
   }
-  return [...new Map(all.map((s) => [s.id, s])).values()]
+  const seen = new Map<string, Source>()
+  for (const s of all) {
+    const before = seen.get(s.id)
+    if (
+      before &&
+      (before.rate !== s.rate || before.length !== s.length || before.channels !== s.channels)
+    )
+      throw Error('ASSET METADATA CONFLICT')
+    if (!before) seen.set(s.id, s)
+  }
+  return [...seen.values()]
 }
 export function validateSession(s: Session) {
   validateProject(s.project)
@@ -196,6 +81,7 @@ export function validateSession(s: Session) {
         typeof r.key !== 'string' ||
         typeof r.voice !== 'string' ||
         typeof r.revision !== 'string' ||
+        (r.provider !== undefined && (typeof r.provider !== 'string' || r.provider.length > 96)) ||
         !r.parameters ||
         typeof r.parameters !== 'object'
       )
@@ -205,17 +91,83 @@ export function validateSession(s: Session) {
     }
     validSource(b.master)
     b.stems.forEach(validSource)
+    sourcesOf(s)
   }
   return s
 }
 export type Snapshot = { key: string; created: number; label: string; session: Session }
-export async function save(session: Session, mark?: string, current = true) {
+export type History = { back: Session[]; forward: Session[] }
+type Journal = { revision: number; at: number; action: string; session: Session }
+export async function readHistory(id: string): Promise<History> {
+  const h = await (await studioDB()).get('history', id)
+  const clean = (list: Session[]) =>
+    Array.isArray(list)
+      ? list
+          .filter((s) => {
+            try {
+              return validateSession(s).project.id === id
+            } catch {
+              return false
+            }
+          })
+          .slice(-24)
+      : []
+  return { back: clean(h?.back), forward: clean(h?.forward) }
+}
+export async function journal(id: string): Promise<Journal[]> {
+  return (
+    await (await studioDB()).getAll('events', IDBKeyRange.bound(id + '/', id + '/\uffff'))
+  ).reverse()
+}
+export async function save(
+  session: Session,
+  mark?: string,
+  current = true,
+  memory?: History,
+  owner?: string,
+) {
   validateSession(session)
   const d = await studioDB(),
     p = session.project
-  const tx = d.transaction(['projects', 'preferences', 'checkpoints'], 'readwrite')
+  const tx = d.transaction(
+    ['projects', 'preferences', 'checkpoints', 'history', 'events', 'leases'],
+    'readwrite',
+  )
+  const who = await tx.objectStore('leases').get('project/' + p.id)
+  if (owner && who?.owner !== owner) throw Error('PROJECT OWNER')
   const old: Session | undefined = await tx.objectStore('projects').get(p.id)
-  if (!old || old.project.updated <= p.updated) {
+  const hidden = !old && (await tx.objectStore('preferences').getKey('archive/' + p.id))
+  if (hidden && current) throw Error('PROJECT ARCHIVED')
+  if (current && old && old.project.updated > p.updated) throw Error('PROJECT STALE')
+  if (
+    !hidden &&
+    (!old || old.project.updated <= p.updated) &&
+    (!who || who.owner === (owner ?? tabOwner()) || who.expires < Date.now())
+  ) {
+    if (memory) {
+      const compact = (stack: Session[]) => {
+        let n = 0
+        return stack
+          .slice(-24)
+          .reverse()
+          .filter((s) => s.project.id === p.id && (n += JSON.stringify(s).length) < 2_000_000)
+          .reverse()
+      }
+      await tx
+        .objectStore('history')
+        .put({ back: compact(memory.back), forward: compact(memory.forward) }, p.id)
+    }
+    const events = tx.objectStore('events')
+    const prefix = p.id + '/'
+    const log = {
+      revision: p.updated,
+      at: Date.now(),
+      action: mark || (current ? 'edit' : 'render'),
+      session,
+    }
+    await events.put(log, prefix + String(p.updated).padStart(16, '0'))
+    const eventKeys = await events.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+    for (const expired of eventKeys.slice(0, -16)) await events.delete(expired)
     await tx.objectStore('projects').put(session, p.id)
     if (current) await tx.objectStore('preferences').put(p.id, 'current')
   }
@@ -231,9 +183,16 @@ export async function save(session: Session, mark?: string, current = true) {
 }
 export async function getProjects(): Promise<Session[]> {
   const d = await studioDB()
-  return ((await d.getAll('projects')) as Session[]).sort(
-    (a, b) => b.project.updated - a.project.updated,
-  )
+  return ((await d.getAll('projects')) as Session[])
+    .filter((s) => {
+      try {
+        validateSession(s)
+        return true
+      } catch {
+        return false
+      }
+    })
+    .sort((a, b) => b.project.updated - a.project.updated)
 }
 export async function getSnapshots(id: string): Promise<Snapshot[]> {
   const d = await studioDB()
@@ -244,14 +203,31 @@ export async function lastSession(): Promise<Session | undefined> {
     id = await d.get('preferences', 'current')
   if (id) {
     const s = await d.get('projects', id)
-    if (s) return validateSession(s)
+    if (s) {
+      try {
+        return validateSession(s)
+      } catch {
+        for (const mark of [...(await journal(id)), ...(await getSnapshots(id))]) {
+          try {
+            const snap = validateSession(mark.session)
+            return { ...snap, project: { ...snap.project, id: uid(), updated: Date.now() } }
+          } catch {
+            /* retain damaged data for manual recovery */
+          }
+        }
+        throw Error('PROJECT RECOVERY REQUIRED')
+      }
+    }
   }
 }
 export async function archiveProject(id: string) {
   const d = await studioDB()
-  const s = await d.get('projects', id)
+  const tx = d.transaction(['projects', 'checkpoints', 'preferences', 'leases'], 'readwrite')
+  const lease = await tx.objectStore('leases').get('project/' + id)
+  if (lease && lease.owner !== tabOwner() && lease.expires > Date.now())
+    throw Error('PROJECT OWNER')
+  const s = await tx.objectStore('projects').get(id)
   if (!s) return
-  const tx = d.transaction(['projects', 'checkpoints', 'preferences'], 'readwrite')
   await tx.objectStore('preferences').put(s, 'archive/' + id)
   await tx.objectStore('projects').delete(id)
   if ((await tx.objectStore('preferences').get('current')) === id)
@@ -264,8 +240,17 @@ export async function archived(): Promise<Session[]> {
   ).getAll('preferences', IDBKeyRange.bound('archive/', 'archive/\uffff'))
 }
 export async function unarchive(s: Session) {
-  await save(s)
-  await (await studioDB()).delete('preferences', 'archive/' + s.project.id)
+  const d = await studioDB()
+  const tx = d.transaction(['projects', 'preferences'], 'readwrite')
+  const id = s.project.id,
+    pref = tx.objectStore('preferences')
+  const stored = await pref.get('archive/' + id)
+  if (!stored || (await tx.objectStore('projects').getKey(id)))
+    throw Error('PROJECT ARCHIVE CHANGED')
+  await tx.objectStore('projects').put(validateSession(stored), id)
+  await pref.put(id, 'current')
+  await pref.delete('archive/' + id)
+  await tx.done
 }
 export async function storageInfo() {
   const d = await studioDB()
@@ -341,16 +326,19 @@ export async function eraseDerived() {
     ...(await archived()),
     ...((await d.getAll('checkpoints')) as Snapshot[]).map((r) => r.session),
   ]
+  for (const h of await d.getAll('history')) sessions.push(...h.back, ...h.forward)
+  for (const log of await d.getAll('events')) sessions.push(log.session)
   const tasks = await d.getAll('jobs')
   for (const j of tasks) if (j.project) sessions.push({ project: j.project, bounce: j.result })
   const keep = new Set(sessions.flatMap((s) => sourcesOf(s).map((v) => v.id)))
   const before = Date.now() - 60 * 60 * 1000
   for (const x of (await d.getAll('index')) as Slot[]) {
     if (x.original || keep.has(x.id) || x.created > before) continue
-    if (x.storage === 'opfs') await (await dir()).removeEntry(x.id + '.wav').catch(() => {})
+    if (x.storage === 'opfs' && x.file) await (await dir()).removeEntry(x.file).catch(() => {})
     const tx = d.transaction(['assets', 'index'], 'readwrite')
     await tx.objectStore('assets').delete(x.id)
     await tx.objectStore('index').delete(x.id)
     await tx.done
   }
+  await cleanOrphans().catch(() => {})
 }

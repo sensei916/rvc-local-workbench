@@ -43,7 +43,7 @@ const result = await runUi(
       .waitFor({ timeout: 50000 })
     log.storage = await page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open('vela-resonance-projects')
+        const req = indexedDB.open('vela-aurora-projects-v3')
         req.onsuccess = () => resolve(req.result)
         req.onerror = () => reject(req.error)
       })

@@ -52,7 +52,7 @@ const output = await runUi(
     await by('audio-files').setInputFiles(signal(40000, 3, 220, '源站探针.wav'))
     await page.locator('.stats-strip').waitFor()
     await idle()
-    await page.locator('.type-choice button').first().click()
+    await page.locator('[data-input=voice]').click()
     assert.equal(events.length, 0)
     await goto('models')
     await page.locator('summary').filter({ hasText: '授权来源清单' }).click()
@@ -78,25 +78,29 @@ const output = await runUi(
     await goto('quick')
     await by('pick').click()
     await page.locator('dialog .lib-entry').filter({ hasText: '接口探针' }).click()
-    await by('quick-render').click()
+    const installTrial = page.locator('dialog [data-install]')
+    await installTrial.click()
     const approve = page.getByRole('button', { name: '确认下载并继续', exact: true })
     await approve.waitFor({ timeout: 30000 })
-    assert.ok((await page.locator('.dialog-body').innerText()).includes(root))
+    assert.ok((await page.locator('.dialog-body').last().innerText()).includes(root))
     assert.equal(
       events.filter(([method, path]) => method === 'GET' && path.endsWith('.bin')).length,
       0,
     )
     assert.equal(events.filter(([method]) => method === 'HEAD').length, 2)
-    await page.locator('dialog').getByRole('button', { name: '取消', exact: true }).click()
+    await page.locator('dialog').last().getByRole('button', { name: '取消', exact: true }).click()
     await idle()
     assert.equal(
       events.filter(([method, path]) => method === 'GET' && path.endsWith('.bin')).length,
       0,
     )
-    await by('quick-render').click()
+    await installTrial.click()
     await approve.waitFor({ timeout: 25000 })
     approved = true
     await approve.click()
+    await idle()
+    await by('pick').filter({ hasText: '接口探针' }).waitFor()
+    await by('quick-render').click()
     await by('delivery').or(page.locator('.toast.error')).first().waitFor({ timeout: 125000 })
     if (await page.locator('.toast.error').count())
       throw Error(await page.locator('.toast.error').innerText())

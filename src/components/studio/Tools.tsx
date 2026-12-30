@@ -53,7 +53,9 @@ export function Models({
   configure,
   demo,
   switchDemo,
+  preload,
 }: Props & {
+  preload: () => void
   select: (v: string) => void
   mirror: string
   configure: (s: string) => void
@@ -112,8 +114,8 @@ export function Models({
           aria-label={t('模型镜像', 'Mirror')}
           value={url}
           placeholder={t(
-            '默认双镜像，或填入 HTTPS 地址',
-            'Default mirrors or HTTPS URL',
+            '留空用默认配置，或填 HTTPS 地址',
+            'Default settings or HTTPS URL',
           )}
           onChange={(e) => edit(e.target.value)}
         />
@@ -131,8 +133,8 @@ export function Models({
       />
       <p>
         {t(
-          '镜像可以看到资源路径。无固定摘要的旧文件需要两个默认源逐块比对，可能产生双份流量。',
-          'Mirrors see asset paths. Legacy files without pinned hashes require two matching copies, using extra bandwidth.',
+          '镜像可见资源路径。设置镜像不会授予下载许可。历史声线请导入已获授权的文件。',
+          'Mirrors see file paths. A mirror does not grant permission. Import licensed files for legacy voices.',
         )}
       </p>
       <h3>{t('导入声线与样片', 'Models and clips')}</h3>
@@ -246,16 +248,16 @@ export function Models({
         {fmt(items.reduce((a, v) => a + v.size, 0))}
       </h3>
       <Glass
-        disabled={mirror === 'local'}
-        onClick={() =>
-          run(async (task) => {
-            await engine().preloadBaseModels(task)
-            await refresh()
-          })
-        }
+        disabled={mirror === 'local' || !engineRef.inspectBaseAssets}
+        onClick={preload}
       >
         {t('下载基础模型', 'Download base models')}
       </Glass>
+      <small>
+        {mirror === 'local'
+          ? t('仅用本地文件已开启。也可直接导入基础模型。', 'Local only is on. You can import base files directly.')
+          : t('预检全部 5 项基础组件。缺少授权时请从 3.0 模型库导入来源清单，或选择自己的文件。', 'Checks all five base components. Supply an authorized manifest in Aurora Models or import your own files.')}
+      </small>
       {items.map((x) => (
         <div key={x.key} className="pair">
           <span>{x.key}</span>

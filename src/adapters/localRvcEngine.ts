@@ -390,11 +390,14 @@ export function createLocalRvcEngine(config: Config = {}) {
       releaseEngines()
       await Promise.all([clear(), clearPreviews()])
     },
-    preloadBaseModels: async (opts: Task = {}) => {
+    inspectBaseAssets: (task: Task = {}) => {
+      const { mirror, pins } = setup()
+      return approvedPlan(bases, mirror, { signal: task.signal, pins }, config.permits)
+    },
+    preloadBaseModels: async (opts: Task & { allowedModelDownloads?: string[] } = {}) => {
       const emit = events(opts)
       const access = await getAccess(bases, setup().mirror, config.permits)
-      const allowed =
-        (opts as Task & { allowedModelDownloads?: string[] }).allowedModelDownloads ?? []
+      const allowed = opts.allowedModelDownloads ?? []
       if (access.needed.some((k) => !allowed.includes(k)))
         throw Error('MODEL DOWNLOAD NOT APPROVED')
       await run(

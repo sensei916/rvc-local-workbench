@@ -1,5 +1,9 @@
-import { useContext, useLayoutEffect, useEffect, useRef, useState } from 'react'
-import { Plus, Trash2, RotateCcw, Bookmark, Layers } from 'lucide-react'
+import { levelRange, pitchRange, targetRange, vocalStyles } from './tuning'
+import { useContext, useEffect, useState } from 'react'
+import { Trash2, RotateCcw, Bookmark } from 'lucide-react'
+import { SpaceHint } from './SpaceHint'
+import { PitchEditor } from './PitchEditor'
+import { Automation, Harmony, Rhythm } from './Composition'
 import { English, useT } from '../i18n'
 import type { Summary } from '../engine/analysis/contour'
 import { clamp } from '../engine/dsp'
@@ -11,15 +15,12 @@ import {
   seconds,
   sourceOf,
   tick,
-  duplicate,
-  newLane,
-  pitchOffset,
+  defaultsFX,
   type Project,
   type FX,
   type Effect,
   type Clip,
   type Lane,
-  type Source,
   type Bounce,
 } from '../timeline/model'
 import { Slider, Toggle, NumberBox, statusOf, sr, nameOf, shortName, type Edit } from './ui'
@@ -30,6 +31,7 @@ const effects: [
   string,
   [keyof Omit<FX, 'on' | 'bypass'>, string, string, number, number, number, string][],
 ][] = [
+  ['lp', '低通滤波', 'Low pass', [['lp', '截止', 'Cutoff', 500, 22000, 50, ' Hz']]],
   ['hp', '高通滤波', 'High pass', [['hp', '截止', 'Cutoff', 20, 500, 1, ' Hz']]],
   [
     'eq',
@@ -76,6 +78,42 @@ function Processor({
           {t('全部旁路', 'Bypass all')}
         </button>
       </div>
+      <div className="filter-row fx-recipes">
+        {(
+          [
+            [t('还原', 'Reset'), {}],
+            [
+              t('清晰', 'Clarity'),
+              { on: ['hp', 'eq', 'deess', 'compress'], eqHz: 3200, eqDb: 1.8, compress: -18 },
+            ],
+            [
+              t('温暖', 'Warm'),
+              {
+                on: ['hp', 'lp', 'eq', 'saturate'],
+                hp: 64,
+                lp: 15200,
+                eqHz: 240,
+                eqDb: 1.2,
+                saturate: 0.12,
+              },
+            ],
+            [
+              t('空间', 'Space'),
+              { on: ['hp', 'delay', 'reverb'], reverb: 0.11, delay: 0.08, delayMs: 192 },
+            ],
+            [t('人声降噪门', 'Voice gate'), { on: ['hp', 'gate', 'deess'], gate: -48, deess: 0.3 }],
+          ] as [string, Partial<FX>][]
+        ).map(([name, recipe], i) => (
+          <button
+            key={i}
+            className="mini"
+            data-recipe={i}
+            onClick={() => update((z) => Object.assign(z, defaultsFX(), recipe))}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
       {effects.map(([key, zh, en, params]) => (
         <div className="fx-item" key={key}>
           <Toggle
@@ -89,7 +127,7 @@ function Processor({
               <Slider
                 key={k}
                 label={t(zh, en)}
-                value={fx[k]}
+                value={fx[k] ?? 16500}
                 min={min}
                 max={max}
                 step={step}
@@ -100,172 +138,6 @@ function Processor({
             ))}
         </div>
       ))}
-    </div>
-  )
-}
-function PitchEditor({
-  s,
-  c,
-  summary,
-  apply,
-}: {
-  s: Source
-  c: Clip
-  summary?: Summary
-  apply: (f: (x: Clip) => void, key?: string) => void
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null),
-    t = useT(),
-    pitch = summary?.pitch
-  const [pos, index] = useState(0)
-  const points = c.curve.filter((p) => p.sample >= c.from && p.sample <= c.until)
-  const chosen = points[Math.min(pos, points.length - 1)]
-  useLayoutEffect(() => {
-    const el = canvas.current!,
-      ctx = el.getContext('2d')!
-    const draw = () => {
-      const w = el.clientWidth,
-        h = el.clientHeight
-      el.width = 2 * w
-      el.height = 2 * h
-      ctx.scale(2, 2)
-      if (w < 2) return
-      for (let y = 1; y < 6; y++) {
-        ctx.fillStyle = y === 3 ? '#8391ae77' : '#8391ae26'
-        ctx.fillRect(0, (h * y) / 6, w, 1)
-      }
-      const toX = (a: number) => (w * (a - c.from)) / (c.until - c.from)
-      if (pitch) {
-        let last = -1,
-          ly = 0
-        for (let i = 0; i < pitch.hz.length; i++) {
-          const sample = i * pitch.hop * s.rate
-          if (sample < c.from || sample > c.until) continue
-          const hz = pitch.hz[i],
-            x = toX(sample)
-          if (!hz) {
-            last = -1
-            continue
-          }
-          const y = h * clamp(0.5 - Math.log2(hz / (pitch.median || 220)) * 0.3, 0.05, 0.95)
-          if (last >= 0) {
-            ctx.strokeStyle = 'rgba(11,171,177,' + pitch.confidence[i] + ')'
-            ctx.lineWidth = 1.7
-            ctx.beginPath()
-            ctx.moveTo(last, ly)
-            ctx.lineTo(x, y)
-            ctx.stroke()
-          }
-          last = x
-          ly = y
-        }
-      }
-      ctx.strokeStyle = '#9672f8'
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      for (let x = 0; x <= w; x++)
-        ctx.lineTo(x, h * (0.5 - pitchOffset(c.curve, c.from + (x / w) * (c.until - c.from)) / 24))
-      ctx.stroke()
-      points.forEach((pt) => {
-        ctx.fillStyle = pt === chosen ? '#f68b51' : '#8050ee'
-        ctx.beginPath()
-        ctx.arc(toX(pt.sample), h * (0.5 - pt.steps / 24), 4.5, 0, Math.PI * 2)
-        ctx.fill()
-      })
-    }
-    const ro = new ResizeObserver(draw)
-    ro.observe(el)
-    draw()
-    return () => ro.disconnect()
-  }, [pitch, c, pos])
-  function add(sample: number, steps: number) {
-    const corrected = clamp(Math.round(sample), c.from, c.until)
-    const curve = c.curve
-      .filter((p) => Math.abs(p.sample - corrected) > Math.max(1, s.rate * 0.005))
-      .concat({ sample: corrected, steps: clamp(steps, -12, 12) })
-      .sort((a, b) => a.sample - b.sample)
-    apply((a) => (a.curve = curve))
-    index(Math.max(0, curve.filter((x) => x.sample >= c.from && x.sample < corrected).length))
-  }
-  return (
-    <div className="pitch-editor">
-      <h4>{t('音高曲线', 'Pitch curve')}</h4>
-      <canvas
-        ref={canvas}
-        aria-label={t('估算基频与可编辑移调曲线', 'Estimated pitch and bend curve')}
-        onPointerDown={(e) => {
-          const r = e.currentTarget.getBoundingClientRect()
-          add(
-            c.from + ((c.until - c.from) * (e.clientX - r.x)) / r.width,
-            Math.round((0.5 - (e.clientY - r.y) / r.height) * 240) / 10,
-          )
-        }}
-      />
-      <small>
-        {t(
-          '青色为估算音高，深浅表示置信度。点按添加紫色弯音点。',
-          'Teal shows estimated pitch and confidence. Tap to add a violet bend point.',
-        )}
-      </small>
-      <div className="row">
-        <button className="mini" onClick={() => add((c.from + c.until) / 2, 0)}>
-          <Plus />
-          {t('控制点', 'Point')}
-        </button>
-        <button
-          className="mini"
-          disabled={!points.length}
-          onClick={() => apply((x) => (x.curve = []))}
-        >
-          {t('清除', 'Clear')}
-        </button>
-      </div>
-      {chosen && (
-        <>
-          <select
-            aria-label={t('选取控制点', 'Select point')}
-            value={Math.min(pos, points.length - 1)}
-            onChange={(e) => index(+e.target.value)}
-          >
-            {points.map((p, i) => (
-              <option key={p.sample} value={i}>
-                {((p.sample - c.from) / s.rate).toFixed(3)} s · {p.steps.toFixed(1)} st
-              </option>
-            ))}
-          </select>
-          <Slider
-            label={t('弯音', 'Bend')}
-            min={-12}
-            max={12}
-            step={0.1}
-            value={chosen.steps}
-            unit=" st"
-            set={(v) =>
-              apply((x) => {
-                const p = x.curve.find((k) => k.sample === chosen.sample)
-                if (p) p.steps = v
-              }, 'bend')
-            }
-          />
-          <button
-            className="mini"
-            onClick={() =>
-              apply((x) => (x.curve = x.curve.filter((k) => k.sample !== chosen.sample)))
-            }
-          >
-            {t('移除该点', 'Remove point')}
-          </button>
-        </>
-      )}
-      <Slider
-        label={t('颤音深度', 'Vibrato')}
-        min={0}
-        max={1}
-        step={0.01}
-        unit=" st"
-        value={c.vibrato}
-        set={(v) => apply((a) => (a.vibrato = v), 'vibrato')}
-      />
     </div>
   )
 }
@@ -346,32 +218,9 @@ export function Inspector({
       const a = q.tracks.find((l) => l.id === lane.id)
       if (a) f(a)
     }, key)
+  const afm = !!c?.voice.startsWith('aurora-')
   const control = (key: keyof Settings, v: number) => clips((c) => (c.controls[key] = v), key)
   const roles = ['主唱', '伴奏', '和声', '复唱', '旁白', '乐器', '效果']
-  function harmony() {
-    if (!c) return
-    let newId = '',
-      lid = ''
-    edit((q) => {
-      const l = newLane(
-        t('和声', 'Harmony') + ' ' + (p.tracks.length + 1),
-        'harmony',
-        q.tracks.length,
-      )
-      lid = l.id
-      l.pan = 0.28
-      l.gain = -6
-      q.tracks.push(l)
-      const newClip = duplicate(q, c.id, l.id)
-      // The lead already carries the separated accompaniment.
-      newClip.includeBacking = false
-      if (newClip.voice) newClip.controls.pitch = clamp((c.controls.pitch ?? 0) + 4, -24, 24)
-      else newClip.at += tick(0.028)
-      newId = newClip.id
-    })
-    activate(lid)
-    select([newId])
-  }
   return (
     <aside className="panel inspector">
       <div className="segment">
@@ -411,13 +260,25 @@ export function Inspector({
               />
               {!!c.voice && (
                 <>
-                  <Toggle
-                    on={c.mode === 'song'}
-                    set={(yes) => clips((x) => (x.mode = yes ? 'song' : 'voice'))}
-                  >
-                    {t('分离混合歌曲', 'Separate full mix')}
-                  </Toggle>
-                  {c.mode === 'song' && (
+                  {afm && (
+                    <small>
+                      {c.mode === 'song'
+                        ? t(
+                            '请改选独立干声，或更换支持分离的声线。',
+                            'Use isolated vocals or switch to a voice with separation.',
+                          )
+                        : t('AFM1 · 仅处理干声', 'AFM1 · Dry vocals only')}
+                    </small>
+                  )}
+                  {(!afm || c.mode === 'song') && (
+                    <Toggle
+                      on={c.mode === 'song'}
+                      set={(yes) => clips((x) => (x.mode = yes ? 'song' : 'voice'))}
+                    >
+                      {t('分离混合歌曲', 'Separate full mix')}
+                    </Toggle>
+                  )}
+                  {!afm && c.mode === 'song' && (
                     <>
                       <Toggle
                         on={c.includeBacking}
@@ -428,9 +289,7 @@ export function Inspector({
                       {c.includeBacking && (
                         <Slider
                           label={t('伴奏', 'Backing')}
-                          min={-48}
-                          max={12}
-                          step={0.5}
+                          {...levelRange}
                           unit=" dB"
                           value={c.backingDb}
                           set={(v) => clips((x) => (x.backingDb = v), 'backing')}
@@ -444,9 +303,9 @@ export function Inspector({
                       value={c.scene}
                       onChange={(e) => clips((x) => (x.scene = e.target.value as Scene))}
                     >
-                      {['natural', 'smooth', 'subtle', 'song'].map((k, i) => (
+                      {vocalStyles.map(([k, zh]) => (
                         <option key={k} value={k}>
-                          {t(['自然', '柔和', '轻微', '翻唱'][i], k)}
+                          {t(zh, k)}
                         </option>
                       ))}
                     </select>
@@ -464,19 +323,20 @@ export function Inspector({
                   <Slider
                     label={t('移调', 'Transpose')}
                     value={c.controls.pitch ?? 0}
-                    min={-24}
-                    max={24}
+                    {...pitchRange}
                     unit=" st"
                     set={(v) => control('pitch', v)}
                   />
-                  <Slider
-                    label={t('检索强度', 'Retrieval')}
-                    value={c.controls.indexRate ?? 0.35}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    set={(v) => control('indexRate', v)}
-                  />
+                  {!afm && (
+                    <Slider
+                      label={t('检索强度', 'Retrieval')}
+                      value={c.controls.indexRate ?? 0.35}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      set={(v) => control('indexRate', v)}
+                    />
+                  )}
                   <Slider
                     label={t('辅音保护', 'Protection')}
                     value={c.controls.protect ?? 0.12}
@@ -493,47 +353,40 @@ export function Inspector({
                     step={0.01}
                     set={(v) => control('rmsMixRate', v)}
                   />
-                  <details>
-                    <summary>{t('音域与音色', 'Register')}</summary>
-                    <Slider
-                      label={t('音域适配', 'Adaptation')}
-                      value={c.controls.registerAdaptation ?? 0.25}
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      set={(v) => control('registerAdaptation', v)}
-                    />
-                    <Slider
-                      label={t('音域修正', 'Register pitch')}
-                      value={c.controls.registerPitch ?? 0}
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      set={(v) => control('registerPitch', v)}
-                    />
-                    <Slider
-                      label={t('滤波半径', 'Filter radius')}
-                      value={c.controls.filterRadius ?? 1}
-                      min={0}
-                      max={7}
-                      set={(v) => control('filterRadius', v)}
-                    />
-                  </details>
-                  <details>
-                    <summary>{t('编辑音高与颤音', 'Edit pitch & vibrato')}</summary>
-                    <PitchEditor
-                      s={s}
-                      c={c}
-                      summary={summary}
-                      apply={(f, k) => clips(f, k, true)}
-                    />
-                  </details>
+                  {!afm && (
+                    <details>
+                      <summary>{t('音域与音色', 'Register')}</summary>
+                      <Slider
+                        label={t('音域适配', 'Adaptation')}
+                        value={c.controls.registerAdaptation ?? 0.25}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        set={(v) => control('registerAdaptation', v)}
+                      />
+                      <Slider
+                        label={t('音域修正', 'Register pitch')}
+                        value={c.controls.registerPitch ?? 0}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        set={(v) => control('registerPitch', v)}
+                      />
+                      <Slider
+                        label={t('滤波半径', 'Filter radius')}
+                        value={c.controls.filterRadius ?? 1}
+                        min={0}
+                        max={7}
+                        set={(v) => control('filterRadius', v)}
+                      />
+                    </details>
+                  )}
                   <div className="row">
                     <button
                       className="mini"
                       onClick={() => {
                         localStorage.setItem(
-                          'vela.preset.2',
+                          'vela.preset.3',
                           JSON.stringify({ controls: c.controls, scene: c.scene }),
                         )
                         notice(t('已记住调音参数', 'Tuning preset saved'))
@@ -545,7 +398,9 @@ export function Inspector({
                     <button
                       className="mini"
                       onClick={() => {
-                        const x = localStorage.getItem('vela.preset.2')
+                        const x =
+                          localStorage.getItem('vela.preset.3') ??
+                          localStorage.getItem('vela.preset.2')
                         if (!x) return notice(t('请先保存预设', 'Save a preset first'))
                         const d = JSON.parse(x)
                         clips((z) => {
@@ -559,12 +414,46 @@ export function Inspector({
                   </div>
                 </>
               )}
+              {!c.voice && (
+                <Slider
+                  label={t('原声移调', 'Original transpose')}
+                  value={c.tuneDry ? (c.controls.pitch ?? 0) : 0}
+                  {...pitchRange}
+                  unit=" st"
+                  set={(v) =>
+                    clips((x) => {
+                      x.tuneDry = true
+                      x.controls.pitch = v
+                    }, 'dry-key')
+                  }
+                />
+              )}
+              {!!c.voice && c.mode === 'voice' && (
+                <Slider
+                  label={t('换声湿度', 'Processed mix')}
+                  value={Math.round(100 * (c.wet ?? 1))}
+                  unit="%"
+                  min={0}
+                  max={100}
+                  set={(v) => clips((x) => (x.wet = v / 100), 'wet')}
+                />
+              )}
+              <details className="pitch-fold">
+                <summary data-testid="open-pitch">
+                  {t('编辑音高与颤音', 'Edit pitch & vibrato')}
+                </summary>
+                <PitchEditor
+                  key={c.id}
+                  c={c}
+                  s={s}
+                  summary={summary}
+                  apply={(f, k) => clips(f, k, true)}
+                />
+              </details>
               <Slider
                 label={t('片段增益', 'Clip gain')}
                 value={c.gain}
-                min={-48}
-                max={18}
-                step={0.5}
+                {...levelRange}
                 unit=" dB"
                 set={(v) => clips((x) => (x.gain = v), 'clipgain')}
               />
@@ -633,11 +522,17 @@ export function Inspector({
                   <RotateCcw />
                   {t('恢复原长', 'Untrim')}
                 </button>
-                <button className="mini" onClick={harmony}>
-                  <Layers />
-                  {c.voice ? t('叠唱 +4', 'Harmony +4') : t('复唱 28 ms', 'Double 28 ms')}
-                </button>
               </div>
+              <Harmony
+                key={c.id + '/' + c.voice}
+                c={c}
+                p={p}
+                edit={edit}
+                select={select}
+                activate={activate}
+                voices={voices}
+              />
+              <Rhythm key={c.id} c={c} p={p} edit={edit} select={select} summary={summary} />
               {summary && (
                 <div className="note">
                   {t('估算音域', 'Estimated range')} · {summary.pitch.low}–{summary.pitch.high} Hz
@@ -683,20 +578,21 @@ export function Inspector({
               <Slider
                 label={t('音量', 'Gain')}
                 value={lane.gain}
-                min={-48}
-                max={12}
+                disabled={!!lane.automation?.gain.length}
+                {...levelRange}
                 unit=" dB"
-                step={0.5}
                 set={(v) => track((x) => (x.gain = v), 'gain')}
               />
               <Slider
                 label={t('声像', 'Pan')}
                 value={lane.pan}
+                disabled={!!lane.automation?.pan.length}
                 min={-1}
                 max={1}
                 step={0.01}
                 set={(v) => track((x) => (x.pan = v), 'pan')}
               />
+              <Automation key={lane.id} lane={lane} track={track} />
               <Slider
                 label={t('混响发送', 'Room send')}
                 value={lane.send}
@@ -739,9 +635,7 @@ export function Inspector({
                   <Slider
                     label={t('组音量', 'Group gain')}
                     unit=" dB"
-                    min={-48}
-                    max={12}
-                    step={0.5}
+                    {...levelRange}
                     value={p.groups.find((g) => g.id === lane.group)!.gain}
                     set={(v) =>
                       edit((q) => (q.groups.find((g) => g.id === lane.group)!.gain = v), 'group')
@@ -786,23 +680,33 @@ export function Inspector({
                 ))}
               </select>
             </label>
+            <SpaceHint p={p} voices={voices} />
             <Toggle on={p.master.normalize} set={(v) => edit((q) => (q.master.normalize = v))}>
               {t('响度归一', 'Normalize')}
             </Toggle>
             {p.master.normalize && (
               <Slider
                 label={t('目标响度', 'Target')}
-                min={-30}
-                max={-8}
-                step={0.5}
+                {...targetRange}
                 value={p.master.target}
                 unit=" LUFS"
                 set={(v) => edit((q) => (q.master.target = v), 'target')}
               />
             )}
             <Toggle on={p.master.limit} set={(v) => edit((q) => (q.master.limit = v))}>
-              {t('真峰限幅 −1 dBTP', 'Limit −1 dBTP')}
+              {t('真峰限幅', 'True peak limiter')}
             </Toggle>
+            {p.master.limit && (
+              <Slider
+                label={t('真峰上限', 'True peak ceiling')}
+                min={-12}
+                max={0}
+                step={0.05}
+                unit=" dBTP"
+                value={p.master.ceiling ?? -1.05}
+                set={(v) => edit((q) => (q.master.ceiling = v), 'ceiling')}
+              />
+            )}
             <div className="fields">
               <NumberBox
                 label="BPM"
@@ -852,6 +756,16 @@ export function MeterPanel({ b }: { b: Bounce }) {
           <b>{m.clips}</b>Clip
         </span>
       </div>
+      {m.correlation !== undefined && m.width !== undefined && (
+        <div className="stereo-meter">
+          <span>
+            {t('左右相关', 'Correlation')} <b>{m.correlation.toFixed(2)}</b>
+          </span>
+          <span>
+            {t('侧声占比', 'Side ratio')} <b>{(m.width * 100).toFixed(0)}%</b>
+          </span>
+        </div>
+      )}
     </div>
   )
 }

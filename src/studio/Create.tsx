@@ -25,7 +25,9 @@ import {
 } from 'lucide-react'
 import { English, useT, clock } from '../i18n'
 import type { Summary } from '../engine/analysis/contour'
-import type { Voice as Model, Capture, VoiceStudioAdapter, Task } from '../contracts/engine'
+import type { Microphone, TakeDevice } from '../engine/runtime/take'
+import type { Recording } from '../projects/takes'
+import type { Voice as Model, VoiceStudioAdapter, Task } from '../contracts/engine'
 import {
   allClips,
   lengthSeconds,
@@ -50,9 +52,13 @@ import {
   type Edit,
 } from './ui'
 import { Recent } from './Delivery'
+import { SpaceHint } from './SpaceHint'
+import { FastSettings } from './FastSettings'
 import type { Run } from './Models'
 import { MeterPanel } from './Inspector'
-import { clamp } from '../engine/dsp'
+import { WaveCursor } from './ClockView'
+import { AuroraArt } from './AuroraArt'
+import { Layer } from '../components/glass'
 const names = {
   quiet: ['低电平', 'Quiet'],
   mixed: ['可能含伴奏', 'Likely mixed'],
@@ -61,6 +67,7 @@ const names = {
 }
 type QuickProps = {
   session: Session
+  roster: Model[]
   summary?: Summary
   selected?: Clip
   voice?: Model
@@ -71,18 +78,23 @@ type QuickProps = {
   record: () => void
   choose: () => void
   importAudio: () => void
+  addBacking: () => void
+  canUndo: boolean
+  undo: () => void
   example: () => void
   render: () => void
   busy: boolean
   preview: () => void
   deliver: () => void
   seek: (s: number) => void
-  time: number
   demo: boolean
   playing: boolean
   play: () => void
 }
 export function Quick({
+  timbres,
+  roster,
+  chooseTimbre,
   session,
   summary,
   selected: c,
@@ -94,22 +106,33 @@ export function Quick({
   record,
   choose,
   importAudio,
+  addBacking,
+  canUndo,
+  undo,
   example,
   render,
   busy,
   preview,
   deliver,
   seek,
-  time,
   demo,
   playing,
   play,
-}: QuickProps) {
+}: QuickProps & { timbres: Model[]; chooseTimbre: (v: Model) => void }) {
   const { project: p, bounce: b } = session
   const en = useContext(English),
     t = useT(),
     s = c ? sourceOf(p, c) : undefined
   const isMulti = allClips(p).length > 1
+  const hasBacking = p.tracks.some((l) => l.role === 'backing')
+  const needsDry = c?.mode === 'song' && v?.group === 'Aurora'
+  const setMode = (mode: 'song' | 'voice') =>
+    edit((q) => {
+      const clip = allClips(q).find((x) => c?.id === x.id)
+      if (clip) clip.mode = mode
+    })
+  const hasColor = b?.raw.some((x) => x.voice.startsWith('aurora-'))
+  const hasVoice = b?.raw.some((x) => !x.voice.startsWith('aurora-'))
   return (
     <div className="home">
       <div className="hero-title">
@@ -125,8 +148,8 @@ export function Quick({
                 '   ·   ' +
                 t('本机工程', 'Local project')
               : t(
-                  '导入一段音频，选好声线，开始创作。',
-                  'Start with audio, choose a voice and make it yours.',
+                  '选音频、选声音，在本机生成试听。',
+                  'Add audio, pick a voice and listen. Processed on this device.',
                 )}
           </p>
         </div>
@@ -145,21 +168,24 @@ export function Quick({
       </div>
       <div className="quick-grid">
         <div className="home-main">
-          <section className={'hero panel ' + (s ? 'loaded' : '')}>
+          <section className={'hero panel ' + (s ? 'loaded' : 'empty-take')}>
             <div className="stage-label">
               <span>01</span>
               {t('音频来源', 'Audio source')}
             </div>
             {!s ? (
               <>
-                <Ribbon />
+                <AuroraArt />
                 <div className="hero-center">
                   <button
                     data-testid="import"
                     className="import-orb"
+                    data-glass-host=""
+                    disabled={busy}
                     onClick={importAudio}
                     aria-label={t('选择音频文件', 'Choose audio file')}
                   >
+                    <Layer still clear backdrop=".empty-take" />
                     <ArrowUpFromLine />
                   </button>
                   <h2>{t('把音频拖到这里', 'Drop audio here')}</h2>
@@ -169,7 +195,13 @@ export function Quick({
                       <FileAudio />
                       {t('选择音频', 'Choose audio')}
                     </button>
-                    <Action className="soft" data-testid="record" disabled={busy} onClick={record}>
+                    <Action
+                      className="soft"
+                      data-testid="record"
+                      disabled={busy}
+                      onClick={record}
+                      backdrop=".empty-take"
+                    >
                       <Mic />
                       {t('录音', 'Record')}
                     </Action>
@@ -218,10 +250,7 @@ export function Quick({
                       }}
                     >
                       <Wave summary={summary} source={s} />
-                      <div
-                        className="wave-cursor"
-                        style={{ left: 100 * clamp(time / (s.length / s.rate)) + '%' }}
-                      />
+                      <WaveCursor length={s.length / s.rate} />
                       {!summary && (
                         <small className="analyzing">{t('正在分析音频…', 'Analyzing…')}</small>
                       )}
@@ -258,24 +287,39 @@ export function Quick({
                     </div>
                   )}
                   <div className="row type-choice">
-                    <span>{t('输入类型', 'Input type')}</span>
+                    <button
+                      className="mini"
+                      data-testid="quick-backing"
+                      disabled={busy}
+                      onClick={addBacking}
+                    >
+                      <Layers3 />
+                      {hasBacking
+                        ? t('另加伴奏', 'Add more backing')
+                        : t('加独立伴奏', 'Add backing')}
+                    </button>
                     <div className="segment">
                       {(['voice', 'song'] as const).map((m, i) => (
                         <button
                           key={m}
                           aria-pressed={c?.mode === m}
-                          onClick={() =>
-                            edit((q) => {
-                              const clip = allClips(q).find((x) => c?.id === x.id)
-                              if (clip) clip.mode = m
-                            })
-                          }
+                          data-input={m}
+                          onClick={() => setMode(m)}
+                          disabled={busy}
                         >
                           {i ? t('歌曲分离', 'Full song') : t('人声 / 干轨', 'Vocal')}
                         </button>
                       ))}
                     </div>
                   </div>
+                  {hasBacking && (
+                    <small>
+                      {t(
+                        '独立伴奏已加入混音，可在自定义里调节。',
+                        'A separate backing track is in the mix. Adjust it in Customize.',
+                      )}
+                    </small>
+                  )}
                   {summary?.report.clipped && (
                     <small className="error">
                       {t(
@@ -306,21 +350,66 @@ export function Quick({
                 </span>
                 <ChevronRight />
               </button>
+              <div className="palette-options">
+                {timbres.map((m) => (
+                  <button
+                    data-tone={m.id}
+                    key={m.id}
+                    aria-pressed={v?.id === m.id}
+                    onClick={() => chooseTimbre(m)}
+                    disabled={busy}
+                  >
+                    <span>
+                      <i aria-hidden />
+                      {nameOf(m, en)}
+                    </span>
+                    <small>
+                      {m.status?.verified
+                        ? v?.id === m.id
+                          ? t('已选', 'Selected')
+                          : t('使用', 'Use')
+                        : m.status?.reason === 'resume'
+                          ? t('继续安装', 'Resume')
+                          : t('安装', 'Install')}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              <small className="palette-caption">
+                {t('原创合成音色 · 仅用于干声', 'Original timbres · Dry vocals')}
+              </small>
             </section>
             <section className="panel step">
               <div className="stage-label">
                 <span>03</span>
                 {t('生成作品', 'Render')}
               </div>
+              {c && (
+                <FastSettings
+                  key={c.id}
+                  session={session}
+                  c={c}
+                  edit={edit}
+                  v={v}
+                  summary={summary}
+                  canUndo={canUndo}
+                  undo={undo}
+                />
+              )}
+              {s && <SpaceHint p={p} voices={roster} />}
               <div className="generate-row">
                 <button
                   className="primary"
                   data-testid="quick-render"
-                  disabled={!s || busy}
+                  disabled={!s || busy || needsDry}
                   onClick={() => (!v && !isMulti ? choose() : render())}
                 >
                   <AudioLines />
-                  {t('开始生成', 'Generate')}
+                  {!s
+                    ? t('请先导入音频', 'Add audio first')
+                    : !v && !isMulti
+                      ? t('选择声线', 'Pick a voice')
+                      : t('开始生成', 'Generate')}
                 </button>
                 <button
                   className="soft"
@@ -334,11 +423,32 @@ export function Quick({
               </div>
               <small>
                 {c?.voice
-                  ? Object.keys(c.controls).length
-                    ? t('已应用手动调音', 'Manual controls')
-                    : t('智能调音 · 原生采样率', 'Auto tune · Native rate')
-                  : t('未选择声线，可保留原声混音', 'Select a voice or mix the original')}
+                  ? c.voice.startsWith('aurora-')
+                    ? c.mode === 'song'
+                      ? t(
+                          '此音色仅处理干声，请改选人声或更换声线。',
+                          'Choose Vocal or switch voices for a full mix.',
+                        )
+                      : t('AFM1 · 合成音色 · 48 kHz', 'AFM1 · Synthetic timbre · 48 kHz')
+                    : Object.keys(c.controls).length
+                      ? t('已应用手动调音', 'Manual controls')
+                      : t('智能调音 · 原生采样率', 'Auto tune · Native rate')
+                  : t(
+                      '未选声线，原声剪辑和混音可直接使用。',
+                      'Select a voice or edit and mix the original',
+                    )}
               </small>
+              {needsDry && (
+                <button
+                  data-testid="use-dry-input"
+                  className="text-btn"
+                  disabled={busy}
+                  onClick={() => setMode('voice')}
+                >
+                  {t('这是独立干声，切换到人声模式', 'This is an isolated vocal. Switch to Vocal')}
+                  <ArrowRight />
+                </button>
+              )}
             </section>
           </div>
           {s && !c?.voice && (
@@ -373,7 +483,14 @@ export function Quick({
               </button>
               <small>
                 {b.raw.length
-                  ? t('本地 RVC · 保留各轨原生结果', 'Local RVC · Native renders saved')
+                  ? hasColor
+                    ? hasVoice
+                      ? t('AFM1 + RVC · 保留各轨原生结果', 'AFM1 + RVC · Native renders saved')
+                      : t(
+                          'AFM1 · 合成音色 · 保留各轨原生结果',
+                          'AFM1 · Synthetic timbre · Native renders saved',
+                        )
+                    : t('本地 RVC · 保留各轨原生结果', 'Local RVC · Native renders saved')
                   : t('原声混音 · 未执行换声', 'Original mix · No conversion')}
               </small>
             </section>
@@ -588,62 +705,168 @@ export function Recorder({
   close,
   finish,
   issue,
+  saved,
 }: {
   e: VoiceStudioAdapter
   close: () => void
-  finish: (b: AudioBuffer) => void
+  finish: (take: Recording) => void
   issue: (e: unknown) => void
+  saved: () => void
 }) {
-  const t = useT(),
-    [capture, set] = useState<Capture>(),
-    [state, level] = useState({ peak: 0, time: 0 }),
-    [pause, paused] = useState(false),
+  const t = useT()
+  const [capture, set] = useState<TakeDevice>()
+  const [state, level] = useState({ peak: 0, time: 0 })
+  const [pause, paused] = useState(false),
     [done, ending] = useState(false)
+  const [inputs, choices] = useState<Microphone[]>([]),
+    [current, device] = useState('')
+  const [wait, switching] = useState(false),
+    [lost, disconnected] = useState(false),
+    [problem, hint] = useState(false)
   useEffect(() => {
     const ac = new AbortController()
-    let handle: Capture | undefined
-    e.recordMicrophone({ signal: ac.signal, onLevel: (peak, time) => level({ peak, time }) })
-      .then((c) => {
-        if (ac.signal.aborted) c.cancel()
-        else {
-          handle = c
-          set(c)
+    const failed = (err: unknown) => {
+      if (!ac.signal.aborted) {
+        close()
+        issue(err)
+      }
+    }
+    if (!e.recordTake) {
+      failed(Error('CAPTURE WORKLET'))
+      return
+    }
+    e.recordTake({
+      signal: ac.signal,
+      onLevel: (peak, time) => level({ peak, time }),
+      onInputs: (devices, id) => {
+        choices(devices)
+        device(id)
+      },
+      disconnected: () => {
+        disconnected(true)
+        paused(true)
+      },
+      failed,
+    })
+      .then((handle) => {
+        if (ac.signal.aborted) void handle.finish().catch(() => {})
+        else set(handle)
+      })
+      .catch(failed)
+    return () => ac.abort()
+  }, [])
+  async function change(id: string) {
+    if (!capture || wait || done) return
+    switching(true)
+    try {
+      await capture.change(id)
+      disconnected(false)
+      hint(false)
+    } catch {
+      hint(true)
+    } finally {
+      switching(false)
+    }
+  }
+  function stop(op: 'keep' | 'attach' | 'discard') {
+    if (done) return
+    if (!capture) {
+      close()
+      return
+    }
+    ending(true)
+    void capture
+      .finish(op === 'discard' || (op === 'keep' && !state.time))
+      .then((draft) => {
+        close()
+        if (draft) {
+          if (op === 'attach') finish(draft)
+          else saved()
         }
       })
       .catch((err) => {
-        if (!ac.signal.aborted) {
-          close()
-          issue(err)
-        }
+        close()
+        issue(err)
       })
-    return () => {
-      ac.abort()
-      handle?.cancel()
-    }
-  }, [])
+  }
   return (
-    <Dialog title={t('录音', 'Recording')} close={close}>
+    <Dialog title={t('录音', 'Recording')} close={() => stop('keep')}>
       <div className="record-box">
-        <span className={'record-mic ' + (pause ? 'paused' : '')}>
+        <span className={'record-mic ' + (pause || !capture ? 'paused' : '')}>
           <Mic />
         </span>
         <h2>{secondsText(state.time)}</h2>
-        <progress value={Math.min(1, state.peak * 5)} max="1" />
-        <p>
-          {!capture
-            ? t('请允许麦克风访问', 'Allow microphone access')
-            : pause
-              ? t('录音已暂停', 'Recording paused')
-              : t('正在本机录音', 'Recording locally')}
+        <progress
+          aria-label={t('录音电平', 'Input level')}
+          value={pause ? 0 : Math.min(1, state.peak * 5)}
+          max="1"
+        />
+        <p role="status">
+          {done
+            ? t('正在保存录音…', 'Saving the take…')
+            : !capture
+              ? t('请允许麦克风访问', 'Allow microphone access')
+              : lost
+                ? t(
+                    '麦克风已断开，可保留已录部分或重新连接。',
+                    'Microphone disconnected. Keep this take or reconnect.',
+                  )
+                : pause
+                  ? t('录音已暂停', 'Recording paused')
+                  : t('正在本机录音', 'Recording locally')}
         </p>
+        {capture && (
+          <label className="field">
+            {t('输入设备', 'Input device')}
+            <select
+              data-testid="record-device"
+              value={current}
+              disabled={done || wait}
+              onChange={(e) => void change(e.target.value)}
+            >
+              {!inputs.some((x) => x.id === current) && (
+                <option value={current}>{t('当前麦克风', 'Current microphone')}</option>
+              )}
+              {inputs.map((x, i) => (
+                <option value={x.id} key={x.id}>
+                  {x.label || t('麦克风', 'Microphone') + ' ' + (i + 1)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {problem && (
+          <small role="alert" className="error">
+            {t(
+              '切换失败。请检查设备和麦克风权限。',
+              'Could not switch. Check the device and microphone permissions.',
+            )}
+          </small>
+        )}
+        {lost && (
+          <button className="mini" disabled={wait || done} onClick={() => void change('')}>
+            {t('重新连接默认输入', 'Reconnect default input')}
+          </button>
+        )}
+        <small>
+          {t(
+            '录音分段存到本机。关闭窗口保留草稿，可从项目库恢复。',
+            'Saved locally in packets. Closing keeps a draft in Projects.',
+          )}
+        </small>
         <div className="row center">
-          <button className="soft" onClick={close}>
-            <Trash2Icon />
+          <button
+            className="soft"
+            data-testid="discard-record"
+            disabled={done}
+            onClick={() => stop('discard')}
+          >
+            <X />
             {t('丢弃', 'Discard')}
           </button>
           <button
             className="soft"
-            disabled={!capture || done}
+            disabled={!capture || done || wait || lost}
             onClick={() => {
               pause ? capture?.resume() : capture?.pause()
               paused(!pause)
@@ -655,26 +878,22 @@ export function Recorder({
           <button
             className="primary"
             data-testid="stop-record"
-            disabled={!capture || done || state.time <= 0}
-            onClick={() => {
-              ending(true)
-              capture
-                ?.stop()
-                .then(finish)
-                .catch((err) => {
-                  close()
-                  issue(err)
-                })
-            }}
+            disabled={!capture || done || wait || state.time <= 0}
+            onClick={() => stop('attach')}
           >
             <Square />
             {t('完成', 'Done')}
           </button>
         </div>
+        <button
+          className="text-btn"
+          disabled={!capture || done || wait || !state.time}
+          data-testid="save-take"
+          onClick={() => stop('keep')}
+        >
+          {t('仅保存录音草稿', 'Save as draft')}
+        </button>
       </div>
     </Dialog>
   )
-}
-function Trash2Icon() {
-  return <X />
 }

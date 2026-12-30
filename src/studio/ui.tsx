@@ -30,25 +30,7 @@ export type Page = keyof typeof labels
 export type Edit = (fn: (p: Project) => void, group?: string) => void
 export type Translate = (zh: string, en: string) => string
 export function Mark() {
-  return (
-    <svg width="42" height="42" viewBox="0 0 44 44" aria-hidden className="brand-mark">
-      <defs>
-        <linearGradient id="vela-brand" x1="0" y1="0" x2="1" y2="1">
-          <stop stopColor="#8963fc" />
-          <stop offset="1" stopColor="#325ff0" />
-        </linearGradient>
-      </defs>
-      <rect x="1" y="1" width="42" height="42" rx="14" fill="url(#vela-brand)" />
-      <g
-        stroke="white"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        transform="skewX(-12) translate(5 0)"
-      >
-        <path d="M10 19v7M16 14v16M22 10v24M28 15v14M34 19v6" />
-      </g>
-    </svg>
-  )
+  return <img className="brand-mark" src="./vela.svg" alt="" width={42} height={42} />
 }
 export function Icon({
   title,
@@ -70,11 +52,12 @@ export function Icon({
 export function Action({
   children,
   className = '',
+  backdrop,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { backdrop?: string }) {
   return (
     <button {...props} className={'action ' + className} data-glass-host="">
-      <Layer still clear />
+      <Layer still clear backdrop={backdrop} />
       <span>{children}</span>
     </button>
   )
@@ -134,6 +117,7 @@ export function Dialog({
   )
 }
 export function Slider({
+  'data-command': command,
   label,
   value,
   min,
@@ -143,6 +127,7 @@ export function Slider({
   set,
   disabled = false,
 }: {
+  'data-command'?: string
   label: string
   value: number
   min: number
@@ -163,6 +148,7 @@ export function Slider({
         </output>
       </span>
       <input
+        data-command={command}
         type="range"
         aria-label={label}
         disabled={disabled}
@@ -177,6 +163,7 @@ export function Slider({
   )
 }
 export function NumberBox({
+  'data-command': command,
   label,
   value,
   min,
@@ -184,6 +171,7 @@ export function NumberBox({
   step = 0.01,
   set,
 }: {
+  'data-command'?: string
   label: string
   value: number
   min: number
@@ -197,6 +185,7 @@ export function NumberBox({
     <label className="number-box">
       {label}
       <input
+        data-command={command}
         aria-label={label}
         value={draft ?? shown}
         type="number"
@@ -217,16 +206,19 @@ export function NumberBox({
   )
 }
 export function Toggle({
+  'data-command': command,
   on,
   set,
   children,
 }: {
+  'data-command'?: string
   on: boolean
   set: (v: boolean) => void
   children: ReactNode
 }) {
   return (
     <button
+      data-command={command}
       type="button"
       className="switch-line"
       role="switch"
@@ -245,13 +237,19 @@ export function nameOf(v: Voice, en: boolean) {
 }
 export function statusOf(v: Voice, t: Translate) {
   const s = v.status
+  if (v.group === 'Aurora')
+    return s?.verified
+      ? t('已安装 · 试算通过', 'Installed · Tested')
+      : s?.reason === 'resume'
+        ? t('可继续安装', 'Resume install')
+        : t('可安装 · 合成音色', 'Install · Synthetic')
   if (s?.verified) return t('已推理', 'Ran locally')
   if (s?.installed) return t('已安装 · 待验证', 'Installed · Untested')
   if (s?.downloadable) return t('可预检', 'Preflight')
-  if (s?.missing) return t('曾缺分块', 'Parts missing')
+  if (s?.missing) return t('待授权 · 曾缺分块', 'Rights pending · Missing parts')
   if (v.cached) return t('待确认许可', 'Confirm rights')
   if (v.group === 'local') return t('缺基础模型', 'Base files needed')
-  return t('待授权', 'Rights pending')
+  return t('待确认 · 可检查下载', 'Confirm rights · Check download')
 }
 export function VoiceDot({ v, large = false }: { v?: Voice; large?: boolean }) {
   const n = [...(v?.id ?? '')].reduce((a, c) => (a * 29 + c.charCodeAt(0)) % 701, 13)
@@ -386,12 +384,13 @@ export function Wave({
     c.width = w * d
     c.height = h * d
     ctx.scale(d, d)
-    const peaks = detail ?? summary?.peaks
+    const peaks =
+      detail ?? summary?.levels?.findLast((z) => z.span <= (b - a) / w) ?? summary?.peaks
     if (!peaks) return
     const gradient = ctx.createLinearGradient(0, 0, w, 0)
-    gradient.addColorStop(0, '#148bba')
-    gradient.addColorStop(0.48, '#4952ee')
-    gradient.addColorStop(1, '#b54dd5')
+    gradient.addColorStop(0, '#08967f')
+    gradient.addColorStop(0.48, '#007eb0')
+    gradient.addColorStop(1, '#756eda')
     ctx.fillStyle = color === 'currentColor' ? getComputedStyle(c).color : (color ?? gradient)
     const step = dense ? 1 : 3,
       amp = (0.44 * h) / Math.max(0.001, summary?.report.peak ?? 1)

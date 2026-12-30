@@ -1,26 +1,52 @@
+import { peakMeter } from './runtime/peak-meter'
 export type PCM = Float32Array
 export type Track = { rate: number; channels: PCM[] }
 export const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v))
 export const amp = (db: number) => 10 ** (db / 20)
 export function check(x: PCM) {
-  if (!x.length || !x.every(Number.isFinite)) throw Error('PCM')
+  if (!x.length) throw Error('PCM')
+  for (let i = 0; i < x.length; i++) if (!Number.isFinite(x[i])) throw Error('PCM')
   return x
 }
 const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x))
+// Reuse filters between pages and channels. A maximum of four rate pairs
+// and 128K f64 coefficients per pair keeps even unusual rates bounded.
+const banks = new Map<string, Map<number, Float64Array>>()
+function phaseBank(from: number, to: number, width: number) {
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= 0 || to <= 0)
+    return new Map<number, Float64Array>()
+  let a = from,
+    b = to
+  while (b > 0) {
+    const r = a % b
+    a = b
+    b = r
+  }
+  if (to / a > 1024 || (to / a) * width * 2 > 131072) return new Map<number, Float64Array>()
+  const id = from + '/' + to
+  const bank = banks.get(id) ?? new Map<number, Float64Array>()
+  banks.delete(id)
+  if (banks.size >= 4) banks.delete(banks.keys().next().value!)
+  banks.set(id, bank)
+  return bank
+}
 export function resample(
   x: PCM,
   from: number,
   to: number,
   n = Math.round((x.length * to) / from),
+  outputStart = 0,
+  inputStart = 0,
 ): PCM {
-  if (from === to && x.length === n) return x.slice()
+  if (from === to && x.length === n && outputStart === inputStart) return x.slice()
   const scale = Math.min(1, to / from),
     width = Math.ceil(24 / scale),
-    bank = new Map<number, Float64Array>()
+    bank = phaseBank(from, to, width)
   const y = new Float32Array(n)
   for (let i = 0; i < n; i++) {
-    const pos = Math.floor((i * from) / to),
-      phase = (i * from) % to
+    const absolute = (i + outputStart) * from,
+      pos = Math.floor(absolute / to) - inputStart,
+      phase = absolute % to
     let b = bank.get(phase)
     if (!b) {
       b = Float64Array.from({ length: width * 2 }, (_, j) => {
@@ -29,16 +55,24 @@ export function resample(
       })
       const sum = b.reduce((s, v) => s + v, 0)
       for (let j = 0; j < b.length; j++) b[j] /= sum
-      bank.set(phase, b)
+      if (bank.size < 4096 && (bank.size + 1) * b.length <= 131072) bank.set(phase, b)
     }
     let v = 0
-    for (let j = 0; j < b.length; j++) v += b[j] * (x[pos - width + 1 + j] ?? 0)
+    const start = pos - width + 1
+    if (start >= 0 && start + b.length <= x.length) {
+      for (let j = 0; j < b.length; j++) v += b[j] * x[start + j]
+    } else {
+      for (let j = 0; j < b.length; j++) v += b[j] * (x[start + j] ?? 0)
+    }
     y[i] = v
   }
   return check(y)
 }
 export function mono({ channels: c }: Track): PCM {
-  return c.length === 1 ? c[0] : c[0].map((v, i) => (v + c[1][i]) / 2)
+  if (c.length === 1) return c[0]
+  const y = new Float32Array(c[0].length)
+  for (let i = 0; i < y.length; i++) y[i] = (c[0][i] + c[1][i]) / 2
+  return y
 }
 export function repair(x: PCM) {
   const out = check(x).slice()
@@ -108,19 +142,25 @@ export function gate(source: PCM, audio: PCM, rate: number) {
   }
   return out
 }
-function biquad(x: PCM, b: number[], a: number[]) {
-  let x1 = 0,
-    x2 = 0,
-    y1 = 0,
-    y2 = 0
-  return x.map((s) => {
+function biquad(x: PCM, b: number[], a: number[], state?: number[]) {
+  let [x1, x2, y1, y2] = state ?? [0, 0, 0, 0]
+  const result = new Float32Array(x.length)
+  for (let i = 0; i < x.length; i++) {
+    const s = x[i]
     const y = b[0] * s + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2
     x2 = x1
     x1 = s
     y2 = y1
     y1 = y
-    return y
-  })
+    result[i] = y
+  }
+  if (state) {
+    state[0] = x1
+    state[1] = x2
+    state[2] = y1
+    state[3] = y2
+  }
+  return result
 }
 function band(x: PCM, rate: number, lo: number, hi: number): PCM {
   let y = x
@@ -179,7 +219,7 @@ export function finish(src: PCM, x: PCM, r: number, rmsMixRate: number) {
   }
   return gate(src, out, r)
 }
-function weighted(x: PCM, r: number) {
+export function weighted(x: PCM, r: number, state?: number[][]) {
   let k = Math.tan((Math.PI * 1681.974450955533) / r),
     q = 0.7071752369554196,
     d = 1 + k / q + k * k
@@ -190,11 +230,12 @@ function weighted(x: PCM, r: number) {
     x,
     [(g + (v * k) / q + k * k) / d, (2 * (k * k - g)) / d, (g - (v * k) / q + k * k) / d],
     a(),
+    state?.[0],
   )
   k = Math.tan((Math.PI * 38.13547087602444) / r)
   q = 0.5003270373238773
   d = 1 + k / q + k * k
-  return check(biquad(shelf, [1, -2, 1], a()))
+  return check(biquad(shelf, [1, -2, 1], a(), state?.[1]))
 }
 export function lufs(c: PCM[], r: number) {
   const hop = Math.round(r / 10),
@@ -221,10 +262,15 @@ const taps = [0.25, 0.5, 0.75].map((p) => {
   let s = h.reduce((a, v) => a + v, 0)
   return h.map((v) => v / s)
 })
-function peaks(c: PCM[]) {
+export function peaks(c: PCM[]) {
   const p = new Float32Array(c[0].length)
+  for (const x of c) if (check(x).length !== p.length) throw Error('LENGTH')
+  const meter = peakMeter(taps)
+  if (meter) {
+    meter(c, p)
+    return check(p)
+  }
   for (const x of c) {
-    if (check(x).length !== p.length) throw Error('LENGTH')
     // The three phases share one source read. Each sum keeps the original
     // tap order, including the original zero padding at signal boundaries.
     const [a, b, c] = taps
@@ -252,14 +298,19 @@ function peaks(c: PCM[]) {
   }
   return check(p)
 }
-export const peak = (c: PCM[]) => peaks(c).reduce((a, b) => Math.max(a, b), 0)
-const cap = amp(-1.005)
-export function limit(c: PCM[], r: number): PCM[] {
+function maximum(p: PCM) {
+  let best = 0
+  for (let i = 0; i < p.length; i++) best = Math.max(best, p[i])
+  return best
+}
+export const peak = (c: PCM[]) => maximum(peaks(c))
+function boundedLimit(c: PCM[], r: number, ceiling = -1.005) {
+  const cap = amp(ceiling)
   if (!Number.isFinite(r) || r < 8000) throw Error('RATE')
   const p = peaks(c),
     look = Math.round(0.005 * r),
     release = 1 - Math.exp(-1 / (0.08 * r))
-  if (p.every((v) => v <= cap)) return c.map((x) => x.slice())
+  if (maximum(p) <= cap) return { channels: c.map((x) => x.slice()), verified: true }
   let future = 0,
     state = 1
   for (let i = p.length - 1; i >= 0; i--) {
@@ -272,18 +323,30 @@ export function limit(c: PCM[], r: number): PCM[] {
   }
   const out = c.map((x) => x.map((v, i) => v * p[i]))
   const correction = Math.min(1, cap / peak(out))
-  return out.map((x) => check(x.map((v) => v * correction)))
+  if (correction === 1) return { channels: out, verified: true }
+  return { channels: out.map((x) => check(x.map((v) => v * correction))), verified: false }
+}
+export function limit(c: PCM[], r: number, ceiling = -1.005): PCM[] {
+  return boundedLimit(c, r, ceiling).channels
 }
 export function master(c: PCM[], r: number, ref?: PCM[]) {
   const target = ref ? lufs(ref, r) : null
-  let out = c
+  const match = target !== null && target !== -70
+  let out = c,
+    reading = match ? lufs(c, r) : 0,
+    verified = false
   for (let i = 0; i < 4; i++) {
-    const delta = target === null || target === -70 ? 0 : clamp(target - lufs(out, r), -36, 36)
-    const gain = amp(delta)
-    out = limit(gain === 1 ? out : out.map((x) => x.map((v) => v * gain)), r)
-    if (target === null || target === -70 || Math.abs(lufs(out, r) - target) < 0.0015) break
+    const gain = amp(match ? clamp(target - reading, -36, 36) : 0)
+    const pass = boundedLimit(gain === 1 ? out : out.map((x) => x.map((v) => v * gain)), r)
+    out = pass.channels
+    verified = pass.verified
+    if (!match) break
+    reading = lufs(out, r)
+    if (Math.abs(reading - target) < 0.0015) break
   }
-  if (peak(out) > amp(-1)) throw Error('LIMITER')
+  // The last FIR result covers the exact returned samples unless an
+  // additional gain correction was applied after that measurement.
+  if (!verified && peak(out) > amp(-1)) throw Error('LIMITER')
   return out
 }
 export const cosine = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(x))

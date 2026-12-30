@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import {
   Check,
   HardDrive,
@@ -13,6 +13,11 @@ import {
   Heart,
   CloudOff,
 } from 'lucide-react'
+import sizes from '../engine/assets/sizes.json'
+import { PersonalTags, ResourceUse, dependencies, useFacets } from './ModelFacets'
+import { isPalette } from '../engine/palette/registry'
+import { canLegacyInstall } from '../engine/assets/legacy-install'
+const installable = (v: Voice) => !!v.status?.downloadable || (!v.status?.installed && canLegacyInstall(v))
 import { English, useT, fmt } from '../i18n'
 import { catalog, type Permit } from '../engine/assets/authorization'
 import type { Task, VoiceStudioAdapter, Voice } from '../contracts/engine'
@@ -26,16 +31,20 @@ export type BaseProps = {
   pick: (id: string) => void
   selected: string
   inspect: (v: Voice) => void
+  install: (v: Voice) => void
 }
 export function Shelf({
   voices,
   selected,
   pick,
   inspect,
+  install,
   favorites,
   favorite,
   open,
-}: BaseProps & { open: () => void }) {
+  drawers,
+}: BaseProps & { open: () => void; drawers?: ReactNode[] }) {
+  const [drawer, switchTo] = useState(0)
   const [query, search] = useState(''),
     [filter, set] = useState(0),
     t = useT(),
@@ -47,89 +56,121 @@ export function Shelf({
   )
   return (
     <aside className="panel shelf">
-      <div className="row">
-        <h3>
-          {t('声线库', 'Voices')} <small>{voices.length}</small>
-        </h3>
-        <Icon title={t('导入模型', 'Import models')} onClick={open}>
-          <Plus />
-        </Icon>
-      </div>
-      <label className="search">
-        <Search />
-        <input
-          placeholder={t('搜索声线或分组', 'Voice or collection')}
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-      </label>
-      <div className="segment">
-        {[t('全部', 'All'), t('本机', 'Local'), t('收藏', 'Saved')].map((n, i) => (
-          <button key={i} onClick={() => set(i)} aria-pressed={filter === i}>
-            {n}
-          </button>
-        ))}
-      </div>
-      {!voices.some((v) => v.status?.ready) && (
-        <button className="soft add-licensed" onClick={open}>
-          <Import />
-          {t('导入获权声线', 'Import licensed voice')}
-        </button>
-      )}
-      <div className="shelf-list">
-        {!query && !filter && (
-          <button className="lib-entry original" aria-pressed={!selected} onClick={() => pick('')}>
-            <VoiceDot />
-            <span>
-              <b>{t('原声轨', 'Original')}</b>
-              <small>{t('剪辑与混音', 'Edit & mix')}</small>
-            </span>
-          </button>
-        )}
-        {list.map((v) => (
-          <div className="shelf-row" key={v.id}>
-            <button
-              className="lib-entry"
-              data-voice={v.id}
-              aria-pressed={v.id === selected}
-              onClick={() => (v.status?.ready || v.group === 'local' ? pick(v.id) : inspect(v))}
-            >
-              <VoiceDot v={v} />
-              <span>
-                <b>{nameOf(v, en)}</b>
-                <small>
-                  {Math.round(v.rate / 1000)}k · {statusOf(v, t)}
-                </small>
-              </span>
+      {drawers && (
+        <div className="segment cabinet">
+          {[t('声音', 'Voice'), t('素材', 'Media'), t('工程', 'Projects')].map((title, i) => (
+            <button data-drawer={i} aria-pressed={drawer === i} key={i} onClick={() => switchTo(i)}>
+              {title}
             </button>
-            <Icon
-              title={t('收藏', 'Favorite') + ' ' + nameOf(v, en)}
-              kind="favorite"
-              aria-pressed={favorites.includes(v.id)}
-              onClick={() => favorite(v.id)}
-            >
-              <Heart />
+          ))}
+        </div>
+      )}
+      {drawers && drawer ? (
+        drawers[drawer - 1]
+      ) : (
+        <>
+          <div className="row">
+            <h3>
+              {t('声线库', 'Voices')} <small>{voices.length}</small>
+            </h3>
+            <Icon title={t('导入模型', 'Import models')} onClick={open}>
+              <Plus />
             </Icon>
           </div>
-        ))}
-        {!list.length && (
-          <p className="empty-copy">{t('这个列表还是空的。', 'This list is empty.')}</p>
-        )}
-      </div>
-      <button className="shelf-link" onClick={open}>
-        <HardDrive />
-        {t('管理模型与许可', 'Models & rights')}
-        <ChevronRight />
-      </button>
+          <label className="search">
+            <Search />
+            <input
+              placeholder={t('搜索声线或分组', 'Voice or collection')}
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          <div className="segment">
+            {[t('全部', 'All'), t('本机', 'Local'), t('收藏', 'Saved')].map((n, i) => (
+              <button key={i} onClick={() => set(i)} aria-pressed={filter === i}>
+                {n}
+              </button>
+            ))}
+          </div>
+          {!voices.some((v) => v.status?.ready) && (
+            <button className="soft add-licensed" onClick={open}>
+              <Import />
+              {t('导入获权声线', 'Import licensed voice')}
+            </button>
+          )}
+          <div className="shelf-list">
+            {!query && !filter && (
+              <button
+                className="lib-entry original"
+                aria-pressed={!selected}
+                onClick={() => pick('')}
+              >
+                <VoiceDot />
+                <span>
+                  <b>{t('原声轨', 'Original')}</b>
+                  <small>{t('剪辑与混音', 'Edit & mix')}</small>
+                </span>
+              </button>
+            )}
+            {list.map((v) => (
+              <div className="shelf-row" key={v.id}>
+                <button
+                  className="lib-entry"
+                  data-voice={v.id}
+                  aria-pressed={v.id === selected}
+                  onClick={() => (v.status?.installed ? pick(v.id) : installable(v) ? install(v) : inspect(v))}
+                >
+                  <VoiceDot v={v} />
+                  <span>
+                    <b>{nameOf(v, en)}</b>
+                    <small>
+                      {Math.round(v.rate / 1000)}k · {statusOf(v, t)}
+                    </small>
+                  </span>
+                </button>
+                {installable(v) && (
+                  <button
+                    className="mini install-action"
+                    data-install={v.id}
+                    onClick={() => install(v)}
+                  >
+                    {v.status?.reason === 'resume' ? t('继续', 'Resume') : t('下载', 'Download')}
+                  </button>
+                )}
+                <Icon
+                  title={t('收藏', 'Favorite') + ' ' + nameOf(v, en)}
+                  kind="favorite"
+                  aria-pressed={favorites.includes(v.id)}
+                  onClick={() => favorite(v.id)}
+                >
+                  <Heart />
+                </Icon>
+              </div>
+            ))}
+            {!list.length && (
+              <p className="empty-copy">{t('这个列表还是空的。', 'This list is empty.')}</p>
+            )}
+          </div>
+          <button className="shelf-link" onClick={open}>
+            <HardDrive />
+            {t('管理模型与许可', 'Models & rights')}
+            <ChevronRight />
+          </button>
+        </>
+      )}
     </aside>
   )
 }
 function match(v: Voice, q: string) {
-  return [v.zh, v.en, v.id, v.group].join(' ').toLowerCase().includes(q.trim().toLowerCase())
+  return [v.zh, v.en, v.id, v.group, ...(catalog.get(v.id)?.aliases ?? [])]
+    .join(' ')
+    .toLowerCase()
+    .includes(q.trim().toLowerCase())
 }
 export function ModelDetail({
   v,
   apply,
+  install,
   importFiles,
   e,
   run,
@@ -137,7 +178,7 @@ export function ModelDetail({
   confirm,
   favorites,
   favorite,
-}: Pick<BaseProps, 'favorites' | 'favorite'> & {
+}: Pick<BaseProps, 'favorites' | 'favorite' | 'install'> & {
   v: Voice
   apply: () => void
   importFiles: () => void
@@ -148,7 +189,102 @@ export function ModelDetail({
 }) {
   const en = useContext(English),
     t = useT(),
-    entry = catalog.get(v.id)
+    entry = catalog.get(v.id),
+    spec = e.describeModel?.(v),
+    size = sizes[v.id as keyof typeof sizes]
+  if (isPalette(v.id) && spec)
+    return (
+      <div className="detail-stack original-model">
+        <div className="row model-ident">
+          <VoiceDot v={v} large />
+          <div>
+            <h2>{nameOf(v, en)}</h2>
+            <p>{statusOf(v, t)} · AFM1</p>
+          </div>
+          <Icon
+            title={t('收藏', 'Favorite')}
+            kind="favorite"
+            aria-pressed={favorites.includes(v.id)}
+            onClick={() => favorite(v.id)}
+          >
+            <Heart />
+          </Icon>
+        </div>
+        <p>
+          {v.id === 'aurora-lumen'
+            ? t('向上移动共振峰，提亮人声。', 'Raised formants for a lighter vocal tone.')
+            : t('向下移动共振峰，增加中低频厚度。', 'Lower formants for a warmer, fuller voice.')}
+        </p>
+        <div className="status-note">
+          <ShieldCheck />
+          <div>
+            <strong>{t('原创合成音色 · 仅干声', 'Original timbre · Dry vocals only')}</strong>
+            <p>
+              {t(
+                '用数学合成的声道数据训练，不指定目标说话人。独立运行，不含角色录音、RVC 或伴奏分离。',
+                'Trained on synthetic vocal-tract data. No target speaker. No character samples, RVC or separation.',
+              )}
+            </p>
+          </div>
+        </div>
+        <PersonalTags v={v} />
+        <dl className="data-grid">
+          <dt>{t('资源', 'Download')}</dt>
+          <dd>
+            {fmt(spec.bytes!)} · {spec.parts} {t('块', 'blocks')}
+          </dd>
+          <dt>{t('计算', 'Runtime')}</dt>
+          <dd>CPU · FP32 · 48 kHz</dd>
+          <dt>{t('网络', 'Network')}</dt>
+          <dd>{v.encoder} · tanh</dd>
+          <dt>{t('估算增量内存', 'Est. additional memory')}</dt>
+          <dd>
+            ≈ {spec.estimateMiB} MiB / {t('短段', 'short clip')}
+          </dd>
+          <dt>{t('本机试算', 'Trial')}</dt>
+          <dd>
+            {v.status?.verified
+              ? t('已通过 · 38,400 帧', 'Passed · 38,400 frames')
+              : t('安装后自动试算', 'Automatic after install')}
+          </dd>
+          <dt>SHA-256</dt>
+          <dd className="digest">{v.hash}</dd>
+        </dl>
+        <div className="row wrap">
+          {v.status?.verified ? (
+            <>
+              <button className="primary" onClick={apply}>
+                <Check />
+                {t('使用这个音色', 'Use this timbre')}
+              </button>
+              <button
+                className="soft"
+                onClick={() =>
+                  void run(async () => download(await e.exportModelPackage(v.id), v.id + '.afm'))
+                }
+              >
+                <Download />
+                AFM
+              </button>
+              <button className="soft danger" onClick={() => remove(v)}>
+                <Trash2 />
+                {t('移除', 'Remove')}
+              </button>
+            </>
+          ) : (
+            <button className="primary" data-install={v.id} onClick={() => install(v)}>
+              <Download />
+              {v.status?.reason === 'resume'
+                ? t('继续安装', 'Resume install')
+                : t('安装并试算', 'Install & test')}
+            </button>
+          )}
+          <a href="./licenses/AFM1-NOTES.md" target="_blank" rel="noreferrer">
+            {t('训练与使用说明', 'Training and usage')}
+          </a>
+        </div>
+      </div>
+    )
   return (
     <div className="detail-stack">
       <div className="row model-ident">
@@ -185,11 +321,27 @@ export function ModelDetail({
           </p>
         </div>
       </div>
+      <PersonalTags v={v} key={v.id} />
       <dl className="data-grid">
         <dt>{t('原生率', 'Native rate')}</dt>
         <dd>{sr(v.rate)}</dd>
         <dt>{t('编码器', 'Encoder')}</dt>
         <dd>{v.encoder}</dd>
+        <dt>{t('运行条件', 'Requirements')}</dt>
+        <dd>FP32 · WASM / WebGPU · ≈ {spec?.estimateMiB} MiB+</dd>
+        <dt>{t('配套文件', 'Dependencies')}</dt>
+        <dd>
+          {v.encoder} · RMVPE · PPRI ({spec?.retrieval}D)
+          {t('，混合歌曲还需 Kim Vocal 2', ' + Kim Vocal 2 for full mixes')}
+        </dd>
+        {size && (
+          <>
+            <dt>{t('权重分块', 'Voice blocks')}</dt>
+            <dd>{size.pieces}</dd>
+            <dt>{t('索引体积', 'Index size')}</dt>
+            <dd>{size.ppri ? fmt(size.ppri) : t('目录未提供', 'Unreported')}</dd>
+          </>
+        )}
         <dt>{t('历史技术记录', 'Historical run')}</dt>
         <dd>{v.status?.history ? 'Chromium · WASM' : t('未验证', 'Unverified')}</dd>
         <dt>{t('本设备推理', 'This device')}</dt>
@@ -227,7 +379,15 @@ export function ModelDetail({
         </div>
       )}
       <div className="row wrap">
-        {v.status?.ready && (
+        {(installable(v) || (v.status?.installed && !v.status.verified)) && (
+          <button className="primary" data-install={v.id} onClick={() => install(v)}>
+            <Download />
+            {installable(v)
+              ? t('检查下载、安装并试算', 'Check, install and test')
+              : t('运行短段试算', 'Run a trial')}
+          </button>
+        )}
+        {v.status?.installed && (
           <button className="primary" onClick={apply}>
             <Check />
             {t('应用到当前片段', 'Use voice')}
@@ -292,6 +452,7 @@ export function Models({
   favorites,
   favorite,
   inspect,
+  install,
   refresh,
   run,
   configure,
@@ -314,16 +475,34 @@ export function Models({
     [usage, capacity] = useState<Awaited<ReturnType<typeof storageInfo>>>()
   const [view, filter] = useState(0),
     [permits, grants] = useState<Permit[]>([])
+  const [refs, setRefs] = useState<Awaited<ReturnType<typeof dependencies>>>()
+  const { found, controls } = useFacets(voices)
   const shown = voices.filter(
     (v) =>
+      found.has(v.id) &&
       match(v, query) &&
       (!group || v.group === group) &&
       (!view ||
-        (view === 1 ? v.cached : view === 2 ? favorites.includes(v.id) : !!v.status?.history)),
+        (view === 1
+          ? v.cached
+          : view === 2
+            ? favorites.includes(v.id)
+            : view === 3
+              ? !!v.status?.history
+              : view === 4
+                ? installable(v)
+                : view === 5
+                  ? !v.status?.installed && !installable(v)
+                  : view === 6
+                    ? !!v.status?.verified
+                    : view === 7
+                      ? !!v.status?.installed
+                      : !!v.status?.missing)),
   )
   const fetchInfo = async () => {
     items(await e.getCacheStatus())
     capacity(await storageInfo())
+    setRefs(await dependencies(voices))
     grants((await e.getPermits?.()) ?? [])
   }
   useEffect(() => {
@@ -359,11 +538,13 @@ export function Models({
             {t('导入目标', 'Import target')}
             <select value={target} onChange={(e) => targetId(e.target.value)}>
               <option value="">{t('新声线或基础模型', 'New voice or base models')}</option>
-              {voices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {nameOf(v, en)} · {sr(v.rate)}
-                </option>
-              ))}
+              {voices
+                .filter((v) => !isPalette(v.id))
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {nameOf(v, en)} · {sr(v.rate)}
+                  </option>
+                ))}
             </select>
           </label>
           {!target && (
@@ -408,11 +589,11 @@ export function Models({
           </label>
           <label className={'primary file-pick ' + (!rights || busy ? 'disabled' : '')}>
             <Import />
-            {t('导入 ONNX、PPRI 或 ZIP', 'Import ONNX, PPRI or ZIP')}
+            {t('导入 ONNX、PPRI、AFM 或 ZIP', 'Import ONNX, PPRI, AFM or ZIP')}
             <input
               data-testid="model-files"
               type="file"
-              accept=".onnx,.bin,.zip"
+              accept=".onnx,.bin,.zip,.afm"
               multiple
               disabled={!rights || busy}
               onChange={(ev) => {
@@ -428,10 +609,28 @@ export function Models({
                         encoder,
                         modelId: target || undefined,
                       })
-                      await update()
                       consent(false)
-                      notice(t('已校验并安装到本机', 'Verified and installed locally'))
-                      onDone(added?.id || target || undefined)
+                      const id = added?.id || target || undefined
+                      const voice = id ? (await e.listModels()).find((v) => v.id === id) : undefined
+                      try {
+                        // Local packages have no download authority. Exercise the verified
+                        // local dependency set only, even if other sources are configured.
+                        if (voice?.status?.installed && !voice.status.verified && e.installVoice)
+                          await e.installVoice(voice, async () => false, task)
+                      } finally {
+                        await update()
+                      }
+                      notice(
+                        voice?.status?.installed
+                          ? t('已安装并通过本机试算', 'Installed and tested locally')
+                          : id
+                            ? t(
+                                '文件已验证，还需补齐依赖。',
+                                'Files verified. Complete the dependencies.',
+                              )
+                            : t('已导入基础组件', 'Base files imported'),
+                      )
+                      if (!id || voice?.status?.installed) onDone(id)
                     },
                     t('验证文件与网络结构', 'Validating model files'),
                   )
@@ -562,8 +761,13 @@ export function Models({
               {t('音频', 'Audio')} · {fmt(usage?.audio ?? 0)}
             </span>
           </div>
+          <small>
+            {t('原始素材', 'Originals')} {fmt(usage?.original ?? 0)} · OPFS {fmt(usage?.opfs ?? 0)}
+          </small>
           <details>
-            <summary>{t('基础模型与旧缓存', 'Base models & legacy cache')}</summary>
+            <summary data-testid="resource-review">
+              {t('基础模型与旧缓存', 'Base models & legacy cache')}
+            </summary>
             {baseList.map((logical) => (
               <div key={logical} className="resource-item">
                 <b>{logical}</b>
@@ -598,6 +802,7 @@ export function Models({
                 <small className="break">
                   {item.logical ?? item.key} · {item.hash.slice(0, 10)} · {fmt(item.size)}
                 </small>
+                {list && <ResourceUse item={item} all={list} refs={refs} />}
                 <div className="row">
                   {!item.authorized && (
                     <button
@@ -628,7 +833,13 @@ export function Models({
                           t(
                             '确认已有原件并移除该模型？自有声线会同时移除索引。',
                             'Backed up this model? Removing a private voice also removes its index.',
-                          ),
+                          ) +
+                            '\n' +
+                            item.key +
+                            '\n' +
+                            [...(refs?.get(item.logical ?? item.key)?.values() ?? [])]
+                              .slice(0, 8)
+                              .join(' / '),
                         )
                       )
                         void run(async () => {
@@ -708,12 +919,18 @@ export function Models({
             ))}
           </select>
         </div>
+        {controls}
         <div className="filter-row">
           {[
             t('全部', 'All'),
             t('已缓存', 'Cached'),
             t('已收藏', 'Saved'),
             t('历史技术实测', 'Past runs'),
+            t('可安装', 'Installable'),
+            t('等待导入', 'Import needed'),
+            t('本机试算通过', 'Tested here'),
+            t('已安装', 'Installed'),
+            t('曾缺分块', 'Past gaps'),
           ].map((v, i) => (
             <button className="mini" key={v} onClick={() => filter(i)} aria-pressed={view === i}>
               {v}
@@ -722,8 +939,8 @@ export function Models({
         </div>
         <p className="note">
           {t(
-            '61 个原有条目仅保留元数据。四个历史实测修订不代表现有使用许可。',
-            'All 61 legacy entries retain metadata. Four previous technical runs do not establish rights.',
+            '流光与琥珀为独立合成音色。旧角色可点下载，确认本机使用权后自动检查来源、下载并试算。缺件与当前试算状态如实显示。',
+            'Legacy voices can be checked and downloaded after confirming local usage rights. Missing parts and current trial status remain explicit.',
           )}
         </p>
         <div className="catalog-list">
@@ -742,6 +959,15 @@ export function Models({
                   {statusOf(v, t)}
                 </span>
               </button>
+              {installable(v) && (
+                <button
+                  className="mini install-action"
+                  data-install={v.id}
+                  onClick={() => install(v)}
+                >
+                  {v.status?.reason === 'resume' ? t('继续', 'Resume') : t('下载', 'Download')}
+                </button>
+              )}
               <Icon
                 title={t('收藏', 'Favorite') + ' ' + v.en}
                 kind="favorite"

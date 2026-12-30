@@ -13,6 +13,10 @@ import {
   type StreamTargetChunk,
 } from 'mediabunny'
 import { events, run, type Task } from './worker'
+import { StreamingDelivery } from '../mix/encode-stream'
+import { ChunkedPCMStore } from '../../projects/pcm'
+import { dir } from '../../projects/files'
+import type { Source } from '../../timeline/model'
 import type { Track } from '../dsp'
 import type { MediaSupport } from '../../contracts/engine'
 type Format = 'webm' | 'mp4' | 'opus'
@@ -108,8 +112,56 @@ function outputPages() {
     },
   }
 }
+async function muxPages(estimatedBytes: number) {
+  const fallback = () => ({ ...outputPages(), abort: async () => {} })
+  if (
+    estimatedBytes < 24 * 1024 * 1024 ||
+    typeof globalThis.navigator?.storage?.getDirectory !== 'function'
+  )
+    return fallback()
+  const name = 'pcm-' + crypto.randomUUID() + '.part'
+  let writer: FileSystemWritableFileStream | undefined
+  try {
+    const root = await dir(),
+      handle = await root.getFileHandle(name, { create: true })
+    writer = await handle.createWritable()
+    let size = 0
+    const abort = async () => {
+      await writer?.abort().catch(() => {})
+      await root.removeEntry(name).catch(() => {})
+    }
+    const target = new StreamTarget(
+      new WritableStream<StreamTargetChunk>({
+        async write({ position, data }) {
+          if (position < 0 || position + data.length > 1536 * 1024 * 1024) throw Error('CODEC SIZE')
+          size = Math.max(size, position + data.length)
+          await writer!.write({ type: 'write', position, data: data.slice() })
+        },
+      }),
+    )
+    return {
+      target,
+      abort,
+      finish: async (mime: string) => {
+        if (!size) throw Error('CODEC EMPTY')
+        await writer!.truncate(size)
+        await writer!.close()
+        const file = await handle.getFile()
+        if (file.size !== size) throw Error('CODEC SIZE')
+        return file.slice(0, size, mime)
+      },
+    }
+  } catch (e) {
+    await writer?.abort().catch(() => {})
+    await dir()
+      .then((d) => d.removeEntry(name))
+      .catch(() => {})
+    if ((e as Error).name === 'QuotaExceededError') throw e
+    return fallback()
+  }
+}
 export async function encode(
-  input: Track,
+  input: Track | Source,
   type: Format,
   opts: Task = {},
   canvas?: HTMLCanvasElement,
@@ -118,16 +170,19 @@ export async function encode(
   const signal = opts.signal,
     emit = events(opts)
   signal?.throwIfAborted()
-  const channels = input.channels.length
+  const channels = 'id' in input ? input.channels : input.channels.length
   const profile = pair(await probe(canvas?.width ?? 1280, canvas?.height ?? 720, channels), type)
   if (!profile) throw Error('UNSUPPORTED CODEC · ' + type)
+  if (type !== 'opus' && (!canvas || !profile.video)) throw Error('CODEC VIDEO CANVAS · ' + type)
   const source =
-    input.rate === rate
-      ? input
-      : await run<Track>({ kind: 'codec-rate', input, rate }, emit, signal)
-  const frames = source.channels[0].length,
+    'id' in input
+      ? new StreamingDelivery(await ChunkedPCMStore.open(input), rate)
+      : input.rate === rate
+        ? input
+        : await run<Track>({ kind: 'codec-rate', input, rate }, emit, signal)
+  const frames = source instanceof StreamingDelivery ? source.frames : source.channels[0].length,
     period = canvas ? rate / fps : rate / 2
-  const pages = outputPages()
+  const pages = await muxPages((frames / rate) * (canvas ? 400000 : 32000))
   const format =
     type === 'opus'
       ? new OggOutputFormat()
@@ -149,7 +204,6 @@ export async function encode(
         })
       : null
   if (video) output.addVideoTrack(video)
-  if (type !== 'opus' && !video) throw Error('VIDEO CANVAS')
   const abort = () => {
     if (output.state === 'started') void output.cancel().catch(() => {})
   }
@@ -161,7 +215,11 @@ export async function encode(
       const count = Math.min(period, frames - start),
         seconds = start / rate
       const data = new Float32Array(count * channels)
-      source.channels.forEach((x, i) => data.set(x.subarray(start, start + count), i * count))
+      if (source instanceof StreamingDelivery) {
+        const block = await source.read(start, start + count)
+        block.channels.forEach((x, i) => data.set(x, i * count))
+      } else
+        source.channels.forEach((x, i) => data.set(x.subarray(start, start + count), i * count))
       const sample = new AudioSample({
         format: 'f32-planar',
         sampleRate: rate,
@@ -183,13 +241,26 @@ export async function encode(
     video?.close()
     await output.finalize()
     signal?.throwIfAborted()
-    const blob = pages.finish(type === 'opus' ? 'audio/ogg' : format.mimeType)
+    const blob = await pages.finish(type === 'opus' ? 'audio/ogg' : format.mimeType)
     emit('done', 1, type)
     return blob
   } catch (e) {
     abort()
+    await pages.abort()
     signal?.throwIfAborted()
-    throw e
+    // Distinguish WebCodecs EncodingError from the Web Audio decode error
+    // with the same name. Preserve independent data and storage diagnostics.
+    if (/Quota|OPFS|STORAGE FULL|NO SPACE|ASSET |out of memory|PCM |CODEC SIZE/i.test(String(e)))
+      throw e
+    const target = type === 'webm' ? 'WebM' : type === 'mp4' ? 'MP4' : 'Ogg Opus'
+    const name = (e as Error)?.name
+    const reason =
+      /^(EncodingError|NotSupportedError|OperationError|InvalidStateError|DataError|AbortError)$/.test(
+        name,
+      )
+        ? name
+        : 'Encoder'
+    throw new Error('CODEC FAILED · ' + target + ' / ' + reason, { cause: e })
   } finally {
     signal?.removeEventListener('abort', abort)
   }

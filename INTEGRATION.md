@@ -1,4 +1,4 @@
-> 此页记录旧版前端的交互与兼容契约。2.0 启动、权限、恢复和测试请先看 [README](README.md) 及 [新版架构](docs/architecture-v2.md)。旧版需要显式访问 ?classic&rvc 或 ?demo。旧地址不会自动获得模型授权。
+> 此页记录旧版前端的交互与兼容契约。3.0 启动、权限、恢复和测试请先看 [README](README.md) 及 [验收说明](docs/acceptance-v3.md)。旧版需要显式访问 ?classic&rvc 或 ?demo。旧地址不会自动获得模型授权。
 
 # Vela 接入说明
 

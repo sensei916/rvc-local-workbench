@@ -4,11 +4,11 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
-const base = '/studio-next/',
+const base = '/studio-3/',
   host = '127.0.0.1',
   port = 41872
 const address = host + ':' + port
-const dir = realpathSync(fileURLToPath(new URL('./studio-next/', import.meta.url)))
+const dir = realpathSync(fileURLToPath(new URL('./studio-3/', import.meta.url)))
 const files = new Map()
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -73,9 +73,23 @@ const server = createServer((req, res) => {
     res.writeHead(404)
     return res.end()
   }
-  res.writeHead(200, {
+  const isTone = key.endsWith('.afm')
+  const etag = isTone ? '"' + createHash('sha256').update(data).digest('hex') + '"' : ''
+  const range =
+    isTone && (!req.headers['if-range'] || req.headers['if-range'] === etag)
+      ? /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
+      : null
+  const start = range ? Number(range[1]) : 0,
+    end = range && range[2] ? Math.min(data.length - 1, Number(range[2])) : data.length - 1
+  if (start > end || start >= data.length) {
+    res.writeHead(416, { 'Content-Range': 'bytes */' + data.length })
+    return res.end()
+  }
+  res.writeHead(range ? 206 : 200, {
+    ...(isTone ? { ETag: etag, 'Accept-Ranges': 'bytes' } : {}),
+    ...(range ? { 'Content-Range': 'bytes ' + start + '-' + end + '/' + data.length } : {}),
     'content-type': mime[extname(key)] || 'application/octet-stream',
-    'content-length': data.length,
+    'content-length': end - start + 1,
     'Cache-Control': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
@@ -83,7 +97,7 @@ const server = createServer((req, res) => {
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(), geolocation=(), microphone=(self)',
   })
-  res.end(req.method === 'GET' ? data : undefined)
+  res.end(req.method === 'GET' ? data.subarray(start, end + 1) : undefined)
 })
 server.on('error', (err) => {
   console.error('请先关闭已打开的预览。Unable to start.', err.code)

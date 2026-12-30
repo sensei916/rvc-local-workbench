@@ -1,7 +1,7 @@
-name: Vela Studio 2.0 verification
+name: Vela Studio 3.0 verification
 on:
   push:
-    branches: [studio/resonance-v2]
+    branches: [studio/aurora-v3]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -14,9 +14,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      PROBES: ${{ runner.temp }}/vela-onnx-fixtures
-      EVIDENCE: ${{ runner.temp }}/vela-evidence
+      TRACE: "1"
     steps:
+      - name: Prepare temporary evidence folders
+        run: |
+          echo "PROBES=$RUNNER_TEMP/vela-onnx-fixtures" >> "$GITHUB_ENV"
+          echo "EVIDENCE=$RUNNER_TEMP/vela-evidence" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -36,6 +39,7 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-noto-cjk
       - name: Verify runtime parts, exact catalog, types and production release
         run: |
+          npm run test:types
           npm run build
           npm test
       - name: Create disposable contract graphs outside the checkout
@@ -43,14 +47,29 @@ jobs:
       - name: Real local adapter, editing and private downloads
         run: |
           node tests/studio-browser.mjs
+          node tests/palette-browser.mjs
+          ONLY=mobile node tests/palette-browser.mjs
+          node tests/quick-v3.mjs
+          node tests/composer-browser.mjs
+          node tests/gesture-browser.mjs
+          ONLY=mobile node tests/gesture-browser.mjs
+          node tests/take-browser.mjs
+          node tests/repair-browser.mjs
+          node tests/relay-browser.mjs
+          node tests/deep-link.mjs
           node tests/engine-mirror.mjs
           node tests/studio-inference.mjs
           node tests/batch-browser.mjs
+          node tests/target-browser.mjs
+          node tests/inventory-browser.mjs
+          node tests/classic-pack.mjs
+          node tests/parameter-browser.mjs
       - name: Offline replay, microphone and export checks
         run: |
           node tests/pwa-browser.mjs > "$EVIDENCE/formats.json"
           python tests/verify-codecs.py "$EVIDENCE/formats.json"
       - name: Confirm tests did not change the release
         run: |
+          node scripts/controls.mjs
           node scripts/release-check.mjs
           git diff --exit-code

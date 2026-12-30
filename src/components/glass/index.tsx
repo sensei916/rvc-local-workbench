@@ -10,10 +10,25 @@ import {
 import { GlassLayer, GlassStyles, type GlassOptics } from '../liquid-glass/glass-layer'
 import { GlassLens } from '../liquid-glass/glass-lens'
 import { GlassActionButton } from '../liquid-glass/glass-action-button'
-import { GlassSlideToConfirm } from '../liquid-glass/glass-slide-to-confirm'
+import {
+  GlassSlideToConfirm as UpstreamConfirm,
+  type GlassSlideToConfirmProps,
+} from '../liquid-glass/glass-slide-to-confirm'
 import { X } from 'lucide-react'
 import { useT } from '../../i18n'
-export { GlassStyles, GlassSlideToConfirm, GlassActionButton }
+export { GlassStyles, GlassActionButton }
+
+// Keep the command ID at our boundary and the upstream distribution unchanged.
+export function GlassSlideToConfirm({
+  'data-command': command,
+  ...props
+}: GlassSlideToConfirmProps & { 'data-command'?: string }) {
+  return (
+    <div style={{ display: 'contents' }} data-command={command}>
+      <UpstreamConfirm {...props} />
+    </div>
+  )
+}
 export const Power = createContext(true)
 
 // Keep depth at the bevel, not across the face. Reflection is the shader's
@@ -91,12 +106,14 @@ export function Glass({
   )
 }
 export function Tabs<T extends string>({
+  'data-command':command,
   items,
   value,
   onChange,
   label,
   kind = '',
 }: {
+  'data-command'?:string
   items: readonly (readonly [T, ReactNode])[]
   value: T
   onChange: (id: T) => void
@@ -113,7 +130,7 @@ export function Tabs<T extends string>({
     >
       {enabled && <GlassLens value={value} orientation="horizontal" />}
       {items.map(([key, name], i) => (
-        <button
+        <button data-command={command}
           key={key}
           role="radio"
           aria-checked={value === key}
@@ -142,16 +159,18 @@ export function Tabs<T extends string>({
   )
 }
 export function Toggle({
+  'data-command':command,
   label,
   on,
   change,
 }: {
+  'data-command'?:string
   label: string
   on: boolean
   change: () => void
 }) {
   return (
-    <button role="switch" aria-checked={on} className="toggle" onClick={change}>
+    <button data-command={command} role="switch" aria-checked={on} className="toggle" onClick={change}>
       <span className="rail">
         <i data-glass-host="">
           <Layer still />
@@ -162,6 +181,7 @@ export function Toggle({
   )
 }
 export function Slider({
+  'data-command':command,
   name,
   v,
   min = 0,
@@ -170,6 +190,7 @@ export function Slider({
   set,
   unit = '',
 }: {
+  'data-command'?:string
   name: string
   v: number
   min?: number
@@ -197,7 +218,7 @@ export function Slider({
             {unit}
           </em>
         </b>
-        <input
+        <input data-command={command}
           aria-label={name}
           type="range"
           value={v}

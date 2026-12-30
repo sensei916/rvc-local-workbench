@@ -15,10 +15,10 @@ const log = await runUi(
       return {
         release: manifest.release,
         count: (await cache.keys()).length,
-        expected: manifest.entries.length + 1,
+        expected: manifest.entries.filter((e) => !e.name.startsWith('palettes/')).length + 1,
         forbidden: (await cache.keys())
           .map((r) => r.url)
-          .filter((s) => /\.(?:onnx|bin|wav|mp3|zip|pth)/.test(s)),
+          .filter((s) => /\.(?:onnx|bin|wav|mp3|zip|pth|afm)/.test(s)),
       }
     })
     assert.equal(log.offlineManifest.count, log.offlineManifest.expected)
@@ -55,7 +55,7 @@ const log = await runUi(
     await by('delivery').tap()
     await page.locator('[data-export=flac]:enabled').waitFor()
     log.formats = {}
-    for (const key of ['wav16', 'mp3', 'opus', 'flac', 'webm', 'mp4']) {
+    for (const key of ['wav', 'wav24', 'wav16', 'mp3', 'opus', 'flac', 'webm', 'mp4']) {
       const el = page.locator('[data-export=' + key + ']')
       if (!(await el.isEnabled())) {
         log.formats[key] = { supported: false }
@@ -65,9 +65,18 @@ const log = await runUi(
       log.formats[key] = { supported: true, bytes: f.bytes, sha256: f.hash, extension: f.type }
     }
     await page.keyboard.press('Escape')
-    await page.reload()
-    await idle()
-    await page.locator('.hero-audio h2').filter({ hasText: '编码测试' }).waitFor()
+    log.reloadHashes = []
+    for (let i = 0; i < 3; i++) {
+      await page.reload()
+      await idle()
+      await page.locator('.hero-audio h2').filter({ hasText: '编码测试' }).waitFor()
+      assert.equal(await page.evaluate(() => navigator.onLine), false)
+      await by('delivery').tap()
+      const saved = await receive(ctx, 'wav', 'reopened')
+      assert.equal(saved.hash, log.formats.wav.sha256)
+      log.reloadHashes.push(saved.hash)
+      await page.keyboard.press('Escape')
+    }
     log.reopen = true
   },
   { mobile: true, port: 4782, externalUrl: process.env.VELA_LOCAL_URL },

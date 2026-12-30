@@ -14,24 +14,34 @@ import {
   FileArchive,
 } from 'lucide-react'
 import { clock, English, useT, fmt } from '../i18n'
-import { readAudio, exportStems, projectZip, batchZip } from '../workers/studio'
+import { SavedTakes } from './Takes'
+import type { Recording } from '../projects/takes'
+import { prepareFile, pickerAvailable, largeFile, type SaveOptions } from './streaming'
+import { sourcesOf } from '../projects/store'
 import {
-  getSnapshots,
-  archiveProject,
-  archived,
-  verifiedBlob,
-  unarchive,
-  type Snapshot,
-} from '../projects/store'
+  integerWave,
+  verifyWaves,
+  encodedFile,
+  artwork,
+  exportStems,
+  projectZip,
+  batchZip,
+} from '../workers/studio'
+import { getSnapshots, archiveProject, archived, unarchive, type Snapshot } from '../projects/store'
 import { lengthSeconds, revision, type Session, type Source } from '../timeline/model'
-import type { VoiceStudioAdapter, Format, Update, Task } from '../contracts/engine'
+import type { VoiceStudioAdapter, Update, Task } from '../contracts/engine'
 import type { Job, Queue } from '../jobs/queue'
 import type { Run } from './Models'
 import { Dialog, safeName, Icon, sr, download, secondsText } from './ui'
 import { MeterPanel } from './Inspector'
-export async function backup(session: Session, task: Task) {
-  const b = await projectZip(session, task)
-  download(b, safeName(session.project.title) + '.vela.zip')
+export async function backup(session: Session, task: Task, save?: SaveOptions) {
+  const sink = await prepareFile(
+    safeName(session.project.title) + '.vela.zip',
+    sourcesOf(session).reduce((n, s) => n + s.length * s.channels * 4 + 44, 0),
+    task,
+    save,
+  )
+  await sink(await projectZip(session, task))
 }
 export function Transfer({ update, label }: { update?: Update; label?: string }) {
   const en = useContext(English),
@@ -87,8 +97,16 @@ export function Delivery({
 }) {
   const t = useT(),
     { project: p, bounce: b } = session
+  const [badCover, invalidCover] = useState(false)
   const [cover, image] = useState<File>(),
     [pending, choose] = useState('')
+  const [direct, setDirect] = useState(true)
+  const [cancelled, showCancel] = useState(false)
+  const sizeHint = sourcesOf(session).reduce((sum, s) => sum + s.length * s.channels * 4 + 44, 0)
+  const showChoice =
+    pickerAvailable() &&
+    Math.max(sizeHint, b ? (b.master.length / b.master.rate) * 400000 : 0) >= largeFile
+  const save: SaveOptions = { direct, cancelled: () => showCancel(true) }
   const [support, found] = useState<import('../contracts/engine').MediaSupport>()
   useEffect(() => {
     let live = true
@@ -128,26 +146,65 @@ export function Delivery({
   ]
   const take = (type: string) => {
     if (!b || busy) return
+    showCancel(false)
     choose(type)
     void run(
       async (task) => {
         const name = safeName(p.title)
         if (type === 'wav') {
-          download(await verifiedBlob(b.master.id), name + '.wav')
+          const sink = await prepareFile(
+            name + '.wav',
+            b.master.length * b.master.channels * 4,
+            task,
+            save,
+          )
+          await sink((await verifyWaves([b.master], task))[0])
+          return
+        }
+        if (type === 'wav16' || type === 'wav24') {
+          const bits = type === 'wav16' ? 16 : 24
+          const sink = await prepareFile(
+            name + '.wav',
+            (b.master.length * b.master.channels * bits) / 8,
+            task,
+            save,
+          )
+          await sink(await integerWave(b.master, bits, true, task))
           return
         }
         if (type === 'stems') {
-          download(await exportStems(session, task), name + '-stems.zip')
+          const sink = await prepareFile(name + '-stems.zip', sizeHint, task, save)
+          await sink(await exportStems(session, task))
           return
         }
-        const audio = await readAudio(b.master, task)
+        const seconds = b.master.length / b.master.rate
+        const size =
+          seconds *
+          (type === 'flac'
+            ? b.master.rate * 6
+            : type === 'mp3'
+              ? 40000
+              : type === 'opus'
+                ? 32000
+                : 400000)
+        const sink = await prepareFile(
+          name + '.' + (type === 'opus' ? 'ogg' : type),
+          size,
+          task,
+          save,
+        )
         if (type === 'webm' || type === 'mp4') {
           const canvas = document.createElement('canvas')
           canvas.width = 1280
           canvas.height = 720
           const ctx = canvas.getContext('2d')!,
-            data = audio.getChannelData(0)
-          const art = cover ? await createImageBitmap(cover) : undefined
+            data = await artwork(b.master, task)
+          const art = cover
+            ? await createImageBitmap(cover).catch(() => {
+                invalidCover(true)
+                throw Error('CODEC COVER')
+              })
+            : undefined
           try {
             const draw = (time: number) => {
               const gradient = ctx.createLinearGradient(0, 0, 1280, 720)
@@ -180,26 +237,26 @@ export function Delivery({
                 let v = 0
                 for (let j = n; j < m; j += Math.max(1, Math.floor((m - n) / 100)))
                   v = Math.max(v, Math.abs(data[j]))
-                ctx.fillStyle = i / 270 <= time / audio.duration ? '#79eddf' : '#bab9f6'
+                ctx.fillStyle = i / 270 <= time / seconds ? '#79eddf' : '#bab9f6'
                 ctx.fillRect(90 + i * 4, y - v * h, 2, Math.max(2, v * h * 2))
               }
             }
             draw(0)
-            const file = await e.exportVideo(canvas, audio, type, { ...task, draw })
+            const file = await (
+              await import('../engine/runtime/containers')
+            ).encode(b.master, type, task, canvas, draw)
             if (!file.type.startsWith('video/' + type)) throw Error('CODEC')
-            download(file, name + '.' + type)
+            await sink(file)
           } finally {
             art?.close()
           }
-        } else if (type === 'opus' || type === 'flac') {
-          if (!e.exportEncoded) throw Error('CODEC')
-          const file = await e.exportEncoded(audio, type, task)
-          download(file, name + (type === 'opus' ? '.ogg' : '.flac'))
-        } else
-          download(
-            await e.exportAudio(audio, type as Format, task),
-            name + (type === 'mp3' ? '.mp3' : '.wav'),
+        } else if (type === 'opus')
+          await sink(
+            await (await import('../engine/runtime/containers')).encode(b.master, 'opus', task),
           )
+        else if (type === 'flac' || type === 'mp3')
+          await sink(await encodedFile(b.master, type, task))
+        else throw Error('UNSUPPORTED CODEC · ' + type)
       },
       t('正在导出', 'Exporting'),
     ).finally(() => choose(''))
@@ -209,16 +266,53 @@ export function Delivery({
       <div className="detail-stack">
         <div className="row">
           <h3>{p.title}</h3>
+          <small>
+            {pickerAvailable() && direct
+              ? t('大文件可直接分块写入所选文件夹', 'Large files can stream directly to disk')
+              : t(
+                  '使用浏览器下载，请预留两倍成品大小的空间',
+                  'Browser download. Allow twice the output size in free storage.',
+                )}
+          </small>
           <button
             className="soft"
             data-testid="project-export"
             disabled={busy}
-            onClick={() => run((task) => backup(session, task), t('打包工程', 'Packing project'))}
+            onClick={() => {
+              showCancel(false)
+              void run((task) => backup(session, task, save), t('打包工程', 'Packing project'))
+            }}
           >
             <FileArchive />
             {t('工程 ZIP', 'Project ZIP')}
           </button>
         </div>
+        {showChoice && (
+          <label className="checkline">
+            <input
+              type="checkbox"
+              checked={direct}
+              data-testid="direct-write"
+              disabled={busy}
+              onChange={(event) => {
+                setDirect(event.target.checked)
+                showCancel(false)
+              }}
+            />
+            {t(
+              '大文件直接写入所选位置（32 MiB 起）。取消勾选可用浏览器下载。',
+              'Stream files of 32 MiB or more to a chosen location. Uncheck to use browser downloads.',
+            )}
+          </label>
+        )}
+        {cancelled && (
+          <small className="note" role="status" data-testid="save-cancelled">
+            {t(
+              '未保存文件。工程仍保留，可取消勾选后重新下载。',
+              'File not saved. Your project is intact. Uncheck direct writing to download again.',
+            )}
+          </small>
+        )}
         {b && valid ? (
           <>
             <div className="row">
@@ -227,11 +321,31 @@ export function Delivery({
                 {t('样本', 'frames')}
               </span>
               <small>
+                {t('时长 ', 'Duration ')}
+                {clock(b.master.length / b.master.rate)} · {t('处理 ', 'Render ')}
                 {b.seconds.toFixed(2)} s · {t('复用 ', 'Reused ')}
                 {b.cached}
               </small>
             </div>
             <MeterPanel b={b} />
+            <small className="break" data-testid="render-provider">
+              {t('浮点母带 · 32 位', 'Float32 master')}
+              {b.raw.length > 0 &&
+                ' · ' +
+                  [
+                    ...new Set(
+                      b.raw.map((r) => {
+                        const label = r.provider
+                        if (label === 'AFM1 · CPU FP32') return label
+                        if (label === 'WebGPU') return 'WebGPU · FP32'
+                        if (label === 'mixed' || label === 'WASM fallback / mixed')
+                          return t('含 WASM 回退 · FP32', 'Includes WASM fallback · FP32')
+                        if (label && /^WASM SIMD × [1-4]$/.test(label)) return label + ' · FP32'
+                        return t('未记录后端', 'Backend unrecorded')
+                      }),
+                    ),
+                  ].join(' / ')}
+            </small>
             <div className="filter-row">
               <button className="mini" onClick={() => listen(b.master)}>
                 <Play />
@@ -311,10 +425,39 @@ export function Delivery({
                 accept="image/png,image/jpeg,image/webp"
                 onChange={(ev) => {
                   const f = ev.target.files?.[0]
-                  if (f && f.size <= 12 * 1024 * 1024) image(f)
+                  ev.target.value = ''
+                  if (!f) return
+                  const valid =
+                    f.size > 0 &&
+                    f.size <= 12 * 1024 * 1024 &&
+                    /^(image\/(png|jpeg|webp))$/i.test(f.type)
+                  invalidCover(!valid)
+                  image(valid ? f : undefined)
                 }}
               />
             </label>
+            {badCover && (
+              <small className="note" role="alert" data-testid="bad-cover">
+                {t(
+                  '封面不可用。请选择不超过 12 MiB 的 PNG、JPEG 或 WebP 图片。',
+                  'Invalid cover. Choose a PNG, JPEG, or WebP image up to 12 MiB.',
+                )}
+              </small>
+            )}
+            {cover && (
+              <button
+                className="mini"
+                disabled={busy}
+                data-testid="remove-cover"
+                onClick={() => {
+                  image(undefined)
+                  invalidCover(false)
+                }}
+              >
+                <X />
+                {t('移除封面', 'Remove cover')}
+              </button>
+            )}
             <small>
               {t(
                 '视频和 Opus 使用 48 kHz 音轨。浮点 WAV 和工程包保留混音样本，导出不会重新调音。',
@@ -477,9 +620,9 @@ export function Jobs({
                 <Icon
                   title={t('下载母带', 'Download master')}
                   onClick={() =>
-                    run(async () =>
+                    run(async (task) =>
                       download(
-                        await verifiedBlob(j.result!.master.id),
+                        (await verifyWaves([j.result!.master], task))[0],
                         safeName(j.project.title) + '.wav',
                       ),
                     )
@@ -501,6 +644,8 @@ export function Jobs({
   )
 }
 export function Projects({
+  onTake,
+  takeVersion,
   session,
   items,
   fresh,
@@ -526,6 +671,8 @@ export function Projects({
   q?: Queue
   savePoint: () => Promise<void>
   batch: () => void
+  onTake: (d: Recording) => void
+  takeVersion: number
 }) {
   const t = useT(),
     [points, list] = useState<Snapshot[]>([]),
@@ -540,6 +687,7 @@ export function Projects({
   return (
     <section className="page-grid project-page">
       <div className="column">
+        <SavedTakes attach={onTake} run={run} refresh={takeVersion} />
         <section className="panel import-card">
           <div className="row">
             <h2>{t('我的工程', 'Projects')}</h2>

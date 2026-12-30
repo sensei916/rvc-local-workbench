@@ -1,12 +1,14 @@
 import { cacheGet, cachePut, digest } from '../../projects/store'
+import { shaView } from '../../projects/files'
 import { sha } from '../assets/download'
 // All keys cover an actual signal digest or actual model inputs. No keys built
 // from filenames, UI positions, object identity or unverified display names.
-export const pipelineVersion = 'resonance-f32/4.0.0/ort-1.23.2/w400-o40-c100'
+export const pipelineVersion = 'aurora-f32/3.0.0/ort-1.23.2/w400-o40-c100'
 export function backend(threads: number) {
   return 'wasm-simd-f32/' + threads
 }
 export async function fingerprint(x: Float32Array | Float64Array) {
+  if (x instanceof Float32Array && x.byteLength > 8 * 1024 * 1024) return shaView(x)
   const data =
     x.buffer instanceof ArrayBuffer && x.byteOffset === 0 && x.byteLength === x.buffer.byteLength
       ? x.buffer

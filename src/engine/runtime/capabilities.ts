@@ -62,7 +62,7 @@ export function runtimeInfo() {
     : 1
   const wasm = simd()
   return {
-    version: 2 as const,
+    version: 3 as const,
     threads,
     wasm,
     features: {

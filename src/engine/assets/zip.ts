@@ -4,9 +4,9 @@ const table = Uint32Array.from({ length: 256 }, (_, i) => {
   for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0)
   return c >>> 0
 })
-export function crc(bytes: Uint8Array) {
-  let c = 0xffffffff
-  for (const x of bytes) c = (c >>> 8) ^ table[(c ^ x) & 255]
+export function crc(bytes: Uint8Array, prior = 0) {
+  let c = prior ^ 0xffffffff
+  for (let i = 0; i < bytes.length; i++) c = (c >>> 8) ^ table[(c ^ bytes[i]) & 255]
   return (c ^ 0xffffffff) >>> 0
 }
 type Limits = { bytes: number; files: number; allow: (name: string) => number }

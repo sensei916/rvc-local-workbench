@@ -1,4 +1,4 @@
-// Vela Studio 2.0 offline static preview. This program never accepts uploads,
+// Vela Studio 3.0 offline static preview. This program never accepts uploads,
 // installs services, opens a network model source, or accesses microphone data.
 // Build with scripts/launchers.mjs to pin the two top-level integrity files.
 package main
@@ -23,7 +23,7 @@ import (
 )
 
 const address = "127.0.0.1:41872"
-const prefix = "/studio-next/"
+const prefix = "/studio-3/"
 const url = "http://" + address + prefix
 
 var manifestSHA, workerSHA string
@@ -68,7 +68,7 @@ func openSite() (assets, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(filepath.Join(filepath.Dir(exe), "studio-next"))
+	root, err := os.OpenRoot(filepath.Join(filepath.Dir(exe), "studio-3"))
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func openSite() (assets, error) {
 		}
 		a[e.Name] = b
 	}
-	fmt.Println("Vela Studio 2.0  /  Release", m.Release)
+	fmt.Println("Vela Studio 3.0  /  Release", m.Release)
 	return a, nil
 }
 func (site assets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +134,7 @@ func (site assets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-cache")
+	if strings.HasSuffix(name, ".afm") { h.Set("ETag", fmt.Sprintf("\"%x\"", sha256.Sum256(data))) }
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")

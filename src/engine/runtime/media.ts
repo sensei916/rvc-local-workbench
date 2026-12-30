@@ -1,26 +1,12 @@
-import { check, type Track } from '../dsp'
+import type { Track } from '../dsp'
+import { audioBuffer } from './buffers'
 import pcmUrl from './pcm.worklet.js?url&no-inline'
 import { inspectMp3Duration } from './mp3'
-export function track(a: AudioBuffer | Track): Track {
-  if ('channels' in a) return a
-  if (a.numberOfChannels < 1 || a.numberOfChannels > 2) throw Error('CHANNELS')
-  return {
-    channels: Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)),
-    rate: a.sampleRate,
-  }
-}
-export function audioBuffer(t: Track) {
-  const b = new AudioBuffer({
-    length: t.channels[0].length,
-    numberOfChannels: t.channels.length,
-    sampleRate: t.rate,
-  })
-  t.channels.forEach((c, i) => b.getChannelData(i).set(check(c)))
-  return b
-}
+export { track, audioBuffer } from './buffers'
 export async function decodeAudio(file: Blob, signal?: AbortSignal) {
   signal?.throwIfAborted()
-  if (!file.size || file.size > 512 * 1024 * 1024) throw Error('AUDIO SIZE')
+  if (!file.size) throw Error('AUDIO EMPTY')
+  if (file.size > 512 * 1024 * 1024) throw Error('AUDIO SIZE')
   // Web Audio resamples to the OfflineAudioContext clock. Read the
   // file clock first, including FLAC, AAC, MP4, Opus and nonstandard WAVs.
   const head = new DataView(await file.slice(0, 44).arrayBuffer())

@@ -1,9 +1,14 @@
 // Generated with immutable file hashes. A staging cache becomes visible only after
 // every same-origin public asset has been verified. Never cache model requests.
 const scope = self.registration.scope
-const prefix = 'vela.resonance.v2/' + new URL(scope).pathname + '#'
+const prefix = 'vela.aurora.v3/' + new URL(scope).pathname + '#'
 const cacheName = prefix + RELEASE
-const assets = new Map(ENTRIES.map((entry) => [new URL(entry.name, scope).href, entry]))
+const assets = new Map(
+  ENTRIES.filter((e) => !e.name.startsWith('palettes/')).map((entry) => [
+    new URL(entry.name, scope).href,
+    entry,
+  ]),
+)
 const pending = new Map()
 async function verified(entry) {
   const url = new URL(entry.name, scope).href
@@ -66,7 +71,7 @@ self.addEventListener('activate', (event) => {
       )
       await self.clients.claim()
       for (const client of await self.clients.matchAll({ type: 'window' }))
-        client.postMessage({ type: 'RESONANCE_READY', release: RELEASE })
+        client.postMessage({ type: 'AURORA_READY', release: RELEASE })
     })(),
   )
 })
@@ -75,6 +80,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || req.headers.has('Range')) return
   const url = new URL(req.url)
   if (url.origin !== self.location.origin || !url.href.startsWith(scope)) return
+  // A fragment can be present on a navigation Request. The bytes never depend on it.
+  url.hash = ''
   if (req.mode === 'navigate') {
     url.search = ''
     if (url.href === scope || url.href === scope + 'licenses/') url.pathname += 'index.html'

@@ -1,6 +1,7 @@
-import { crc, checkedZip } from '../engine/assets/zip'
-import { sha } from '../engine/assets/download'
-import { readNative } from '../engine/mix/wave'
+import { projectMembers, crcBlob, maxZip, manifestLimit } from './streamZip'
+import { shaBlob } from './files'
+import { checkNative } from './pcm'
+import { upgraded } from './migrate'
 import {
   loadBlob,
   verifiedBlob,
@@ -11,9 +12,9 @@ import {
   digest,
 } from './store'
 import { restored, type Session, type Source } from '../timeline/model'
-const byteCap = 640 * 1024 * 1024
+const byteCap = maxZip
 const encoder = new TextEncoder()
-// Uncompressed ZIP32 assembled from immutable Blob parts. At most one member is read to compute its CRC.
+// Uncompressed ZIP32 assembled from immutable Blob parts. CRC consumes at most one MiB per step.
 export async function pack(entries: { name: string; blob: Blob }[], limit = 0xe0000000) {
   if (
     !entries.length ||
@@ -31,7 +32,7 @@ export async function pack(entries: { name: string; blob: Blob }[], limit = 0xe0
       throw Error('ZIP PATH')
     seen.add(name)
     const file = encoder.encode(name),
-      sum = crc(new Uint8Array(await blob.arrayBuffer()))
+      sum = await crcBlob(blob)
     const head = new Uint8Array(30 + file.length),
       v = new DataView(head.buffer)
     v.setUint32(0, 0x04034b50, true)
@@ -66,45 +67,49 @@ export async function pack(entries: { name: string; blob: Blob }[], limit = 0xe0
 export async function exportProject(s: Session) {
   validateSession(s)
   const assets = sourcesOf(s)
-  const manifest = JSON.stringify({ format: 'vela-project/2', digest: await digest(s), session: s })
+  const manifest = JSON.stringify({ format: 'vela-project/3', digest: await digest(s), session: s })
   const parts = [{ name: 'project.json', blob: new Blob([manifest]) }]
-  if (parts[0].blob.size > 4 * 1024 * 1024) throw Error('PROJECT MANIFEST SIZE')
+  if (parts[0].blob.size > manifestLimit) throw Error('PROJECT MANIFEST SIZE')
   for (const x of assets) {
     const blob = await loadBlob(x.id)
-    if ((await sha(await blob.arrayBuffer())) !== x.id) throw Error('PROJECT ASSET SHA-256')
+    if ((await shaBlob(blob)) !== x.id) throw Error('PROJECT ASSET SHA-256')
     parts.push({ name: 'audio/' + x.id + '.wav', blob })
   }
   return pack(parts, byteCap)
 }
 export async function importProject(file: Blob) {
-  if (file.size > byteCap + 1024 * 1024) throw Error('PROJECT ZIP SIZE')
-  const data = checkedZip(new Uint8Array(await file.arrayBuffer()), {
-    bytes: byteCap,
-    files: 2048,
-    allow: (n) =>
-      n === 'project.json' ? 4 * 1024 * 1024 : /^audio\/[a-f0-9]{64}\.wav$/.test(n) ? byteCap : 0,
-  })
-  const doc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data['project.json']))
-  if (doc.format !== 'vela-project/2' || doc.digest !== (await digest(doc.session)))
+  const data = await projectMembers(file)
+  const doc = JSON.parse(
+    new TextDecoder('utf-8', { fatal: true }).decode(await data.get('project.json')!.arrayBuffer()),
+  )
+  if (
+    !['vela-project/2', 'vela-project/3'].includes(doc?.format) ||
+    !doc.session ||
+    doc.digest !== (await digest(doc.session))
+  )
     throw Error('PROJECT DIGEST')
-  const session = validateSession(doc.session)
+  const legacy = doc.format === 'vela-project/2'
+  const session = legacy ? upgraded(doc.session) : validateSession(doc.session)
   const sources = sourcesOf(session)
-  if (sources.length + 1 !== Object.keys(data).length) throw Error('PROJECT ASSET COUNT')
+  if (sources.length + 1 !== data.size) throw Error('PROJECT ASSET COUNT')
+  const member = (s: Source) => data.get('audio/' + s.id + '.wav')!
   for (const x of sources) {
-    const bytes = data['audio/' + x.id + '.wav']
-    if (!bytes || (await sha(bytes.slice().buffer)) !== x.id) throw Error('PROJECT ASSET SHA-256')
-    const t = readNative(bytes.slice().buffer)
-    if (t.rate !== x.rate || t.channels.length !== x.channels || t.channels[0].length !== x.length)
-      throw Error('PROJECT ASSET METADATA')
+    const b = member(x)
+    if (!b || (await shaBlob(b)) !== x.id) throw Error('PROJECT ASSET SHA-256')
+    await checkNative(b, x)
+    for (let i = 44; i < b.size; i += 1048576) {
+      const view = new DataView(await b.slice(i, i + 1048576).arrayBuffer())
+      for (let j = 0; j < view.byteLength; j += 4)
+        if (!Number.isFinite(view.getFloat32(j, true))) throw Error('PROJECT ASSET PCM')
+    }
   }
-  // Do not overwrite another project or trust embedded model/cache state.
-  for (const s of sources)
+  for (const x of sources)
     await writeBlob(
-      new Blob([data['audio/' + s.id + '.wav']]),
-      s.id,
-      session.project.sources.some((x) => x.id === s.id),
+      member(x),
+      x.id,
+      session.project.sources.some((s) => s.id === x.id),
     )
-  session.project = restored(session.project)
+  if (!legacy) session.project = restored(session.project)
   await save(session, '导入备份')
   return session
 }
@@ -125,7 +130,7 @@ export async function stemPack(stems: Source[], master: Source, native: Source[]
       const s = list[i],
         name = kind + '/' + String(i + 1).padStart(3, '0') + '.wav'
       const blob = await loadBlob(s.id)
-      if ((await sha(await blob.arrayBuffer())) !== s.id) throw Error('STEM SHA-256')
+      if ((await shaBlob(blob)) !== s.id) throw Error('STEM SHA-256')
       parts.push({ name, blob })
       names.push({ file: name, label: s.name, sampleRate: s.rate, frames: s.length, sha256: s.id })
     }

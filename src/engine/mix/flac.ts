@@ -90,6 +90,11 @@ export function flac({ rate, channels }: Track, report: Progress) {
     channels.some((c) => check(c).length !== n)
   )
     throw Error('FLAC INPUT')
+  const enc = flacEncoder(rate, count, n, report)
+  enc.push(channels)
+  return enc.finish()
+}
+export function flacEncoder(rate: number, count: number, n: number, report: Progress) {
   const info = new Uint8Array(42),
     view = new DataView(info.buffer)
   info.set([102, 76, 97, 67, 128, 0, 0, 34])
@@ -103,38 +108,57 @@ export function flac({ rate, channels }: Track, report: Progress) {
   // Both mandatory frame CRCs are always computed.
   const parts: Blob[] = [new Blob([info])]
   const q = quantizer(24, true),
-    pcm = channels.map(() => new Int32Array(block)),
+    pcm = Array.from({ length: count }, () => new Int32Array(block)),
     residual = new Uint32Array(block)
-  for (let offset = 0, index = 0; offset < n; offset += block, index++) {
-    const length = Math.min(block, n - offset)
-    for (let i = 0; i < length; i++)
-      for (let c = 0; c < count; c++) pcm[c][i] = q(channels[c][offset + i])
-    const w = new Writer(length * count * 3 + 80)
-    // Give packet-only readers the sample rate too. Code 0 falls back
-    // to STREAMINFO only for unusual rates that cannot fit either field.
-    const code = rate <= 65535 ? 13 : rate % 10 === 0 ? 14 : 0
-    const clock = code === 14 ? rate / 10 : rate
-    const head = [
-      255,
-      248,
-      112 | code,
-      ((count - 1) << 4) | 12,
-      ...numberBytes(index),
-      (length - 1) >>> 8,
-      (length - 1) & 255,
-      ...(code ? [clock >>> 8, clock & 255] : []),
-    ]
-    w.data.set(head)
-    w.data[head.length] = headerCrc(w.data.subarray(0, head.length))
-    w.cursor = (head.length + 1) * 8
-    for (const x of pcm) channelFrame(w, x, length, residual)
-    const bytes = Math.ceil(w.cursor / 8)
-    if (bytes + 2 > w.data.length) throw Error('FLAC FRAME')
-    const crc = frameCrc(w.data.subarray(0, bytes))
-    w.data[bytes] = crc >>> 8
-    w.data[bytes + 1] = crc & 255
-    parts.push(new Blob([w.data.subarray(0, bytes + 2)]))
-    if (index % 16 === 0) report('export', (offset + length) / n, 'FLAC 24')
+  let index = 0,
+    processed = 0
+  return {
+    push(channels: Float32Array[]) {
+      const size = channels[0]?.length
+      if (
+        !size ||
+        channels.length !== count ||
+        channels.some((c) => check(c).length !== size) ||
+        processed + size > n ||
+        (size % block !== 0 && processed + size !== n)
+      )
+        throw Error('FLAC INPUT')
+      for (let offset = 0; offset < size; offset += block, index++) {
+        const length = Math.min(block, size - offset)
+        for (let i = 0; i < length; i++)
+          for (let c = 0; c < count; c++) pcm[c][i] = q(channels[c][offset + i])
+        const w = new Writer(length * count * 3 + 80)
+        // Give packet-only readers the sample rate too. Code 0 falls back
+        // to STREAMINFO only for unusual rates that cannot fit either field.
+        const code = rate <= 65535 ? 13 : rate % 10 === 0 ? 14 : 0
+        const clock = code === 14 ? rate / 10 : rate
+        const head = [
+          255,
+          248,
+          112 | code,
+          ((count - 1) << 4) | 12,
+          ...numberBytes(index),
+          (length - 1) >>> 8,
+          (length - 1) & 255,
+          ...(code ? [clock >>> 8, clock & 255] : []),
+        ]
+        w.data.set(head)
+        w.data[head.length] = headerCrc(w.data.subarray(0, head.length))
+        w.cursor = (head.length + 1) * 8
+        for (const x of pcm) channelFrame(w, x, length, residual)
+        const bytes = Math.ceil(w.cursor / 8)
+        if (bytes + 2 > w.data.length) throw Error('FLAC FRAME')
+        const crc = frameCrc(w.data.subarray(0, bytes))
+        w.data[bytes] = crc >>> 8
+        w.data[bytes + 1] = crc & 255
+        parts.push(new Blob([w.data.subarray(0, bytes + 2)]))
+        if (index % 16 === 0) report('export', (processed + offset + length) / n, 'FLAC 24')
+      }
+      processed += size
+    },
+    finish() {
+      if (processed !== n) throw Error('FLAC LENGTH')
+      return new Blob(parts, { type: 'audio/flac' })
+    },
   }
-  return new Blob(parts, { type: 'audio/flac' })
 }

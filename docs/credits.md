@@ -14,3 +14,9 @@
 - 本项目实现的 FLAC 编码参考 [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html)，PCM24 使用与 WAV 同一确定性量化路径。MP4、WebM、Ogg 依据实际探测的编码组合启用。
 - 可选预览启动器采用 [Go 1.27.5](https://go.dev/dl/) 的标准库构建。使用该启动器的预览压缩包在根目录提供 Go-LICENSE.txt、Go-PATENTS.txt 和 preview.go。启动器只在本机提供静态文件。
 - 工程测试使用在运行时生成的合成信号、虚拟麦克风及未训练 ONNX 图。无权重再分发或声音授权声明。浏览器运行时许可证和依赖声明以同版构建内的 licenses/ 为准。
+
+## 3.0 增补
+
+- [@noble/hashes 2.5.1](https://www.npmjs.com/package/@noble/hashes/v/2.5.1) 为 MIT 许可，用于大文件的增量 SHA-256。许可证由构建工具写入同目录的 dependencies.md。真峰计算的 WebAssembly 指令由项目代码生成。编译时使用 [WABT 1.0.39](https://www.npmjs.com/package/wabt/v/1.0.39)，Apache 2.0，静态站不携带 WABT 工具。
+- 原创合成参数的训练方法、适用场景与使用范围见 [AFM1 说明](AFM1-NOTES.md)。历史角色目录只含元数据。旧版技术记录、文件摘要和第三方发布页的许可字段均不能代替实际用途所需的授权。
+- 自动验证使用临时浏览器配置、数学信号和无训练数据的接口夹具。安装与网络测试用的临时证书和夹具权重不随发行物提供。可审计的本机测试均由对应源码包中的 tests/ 和 scripts/ 重建。

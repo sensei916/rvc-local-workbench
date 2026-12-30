@@ -1,52 +1,56 @@
-Vela Studio 2.0  ·  共鸣计划
-本地预览使用说明
+Vela Studio 3.0 · 极光计划
+本地预览候选   |   先从十秒干声开始
 
-01   请先完整解压 ZIP，保留 studio-next 和启动器的相对位置。
-     在以下启动器中选一个。没有安装步骤，不需要 Python、CUDA 或账号。
+一   完整解压，再打开启动器
 
-     普通 Windows 电脑       Vela-Windows-x64.exe
-     Windows ARM 电脑        Vela-Windows-ARM64.exe
-     Mac 搭载 M 系列芯片      Vela-macOS-Apple-Silicon
-     Mac 搭载 Intel 芯片      Vela-macOS-Intel
-     Linux 桌面              Vela-Linux-x64 或 Vela-Linux-ARM64
+     请保留 studio-3 文件夹和启动器的相对位置，选择下面一个文件即可。
+     常用 Windows 电脑         Vela-Windows-x64.exe
+     ARM 版 Windows 电脑       Vela-Windows-ARM64.exe
+     Mac（M 系列芯片）        Vela-macOS-Apple-Silicon
+     Mac（Intel 处理器）      Vela-macOS-Intel
+     Linux 桌面                Vela-Linux-x64 或 Vela-Linux-ARM64
 
-     如果 Linux 解压工具没有保留执行权限，请在文件属性中允许执行后打开。
-     这是未进行商业签名的本地预览，Windows 和 macOS 构建未做真机验收。
-     系统阻止启动时请保留系统保护，可改用下方的 Node 启动方式。
+     预览启动器未商业签名。Linux x64 做了本机回环测试，其他平台为交叉构建。
+     Linux 解压若丢失执行权限，在文件属性中允许执行。若系统拦截，请保留系统保护。
+     备用方式是使用 Node.js 20 或以上版本，在解压目录运行 node start.mjs 。
 
-02   浏览器会打开 http://127.0.0.1:41872/studio-next/
-     如果没有自动打开，请把这行地址复制到同一台电脑的新版 Chrome 或 Edge。
-     使用时保留启动窗口。关闭窗口或按 Ctrl+C 停止。
-     不要双击 studio-next/index.html。file:// 无法按预期运行音频线程和离线缓存。
-     本地地址不能从其他手机访问。手机需由站点管理员在 HTTPS 下部署独立静态目录。
+     请保持启动窗口打开，在同一台电脑的新版 Chrome 或 Edge 中访问
+     http://127.0.0.1:41872/studio-3/
+     若端口被 2.0 启动器占用，先保存并退出旧启动器。两版可放在不同文件夹。
+     不要直接打开 index.html 。结束使用时，备份工程，再关闭启动窗口或按 Ctrl+C。
+     本机地址仅供当前电脑使用。手机需要在 HTTPS 站点单独部署 studio-3 目录。
 
-03   第一次可以在「快速翻唱」打开内置合成素材，进入「专业 Studio」分割、
-     调音、生成原声混音，再到交付面板下载 WAV 或工程 ZIP。
-     要换声，需在「模型库」导入本人有权使用的兼容模型。
-     干声需 rmvpe.onnx、配套 HuBERT、声线 ONNX、匹配的 retrieval.bin。
-     混合歌曲还需 Kim_Vocal_2.onnx。已有独立人声和伴奏可以分轨导入。
-     确认声线原生采样率、编码器和授权后选择整组文件，再返回创作。
-     61 项为保留的目录，无权重随附。没有模型时只进行明确标出的原声制作。
-     请仅处理你有权使用的素材。导入音频、麦克风及模型均留在本机。
+二   在「快速翻唱」试一次
 
-04   生成后请另存工程 ZIP。浏览器数据与当前设备、浏览器配置和站点地址绑定。
-     不要用隐私窗口或清站点数据作为退出方式。工程含音频，不含模型。
-     迁移到另一台设备后，先导入工程，再导入同一模型修订即可继续换声。
-     能否使用 WebM、Opus 和 MP4 取决于浏览器，交付面板显示实际可用格式。
+     1. 点「试用合成元音示例」，或录制自己的清唱。已有伴奏可另加一轨。
+     2. 选「流光」或「琥珀」，确认这款音色的来源、用途和体积。第一次需开着
+        启动器，等它校验和试算。中断后选择「继续安装」。想保留原音可以跳过。
+     3. 点「开始生成」或「生成原声混音」。在「试听与导出」下载 WAV 和工程 ZIP。
+        先把音量调低再试听。进入「专业 Studio」更改音高、和声或母带后请重新生成。
 
-备用启动与部署
-     已有 Node.js 20 或以上时，在解压目录运行 node start.mjs 然后打开上面的地址。
-     服务器仅监听本机，只读取预览目录内的发行资源，无法接收上传或安装推理服务。
-     只部署静态站时，将 studio-next/ 原样放到独立子路径即可。不要上传启动器、
-     用户音频、模型、工程或密钥。旧站和正式首页保持原状。
-     首次加载后等待本地缓存完成。离线使用请继续打开同一个地址。
-     预览内的软件许可见 studio-next/licenses/。启动器源码和 Go 许可在本目录。
+     两款原创音色仅用于独立人声，以数学合成信号训练，不对应真人或旧角色。
+     61 个历史角色都在目录中。本包没有获权完整的角色 RVC、索引及配套基础模型。
+     有合法兼容资源时，从「模型库」一起导入同一修订的声线 ONNX、PPRI 索引、
+     RMVPE 和匹配的 HuBERT。已混好的歌曲还要兼容的 Kim Vocal 2 分离器。
+     不能用改后缀的方法取得兼容性。请只处理自己有权使用的资料。
 
-Vela Studio 2.0  ·  Local preview
-Extract the full ZIP and open the launcher for your operating system.
-Keep the window open. Visit http://127.0.0.1:41872/studio-next/ in Chrome or Edge.
-If an unsigned build is blocked, keep system protections enabled. With Node 20+,
-run node start.mjs from this folder. Press Ctrl+C to stop.
-The app opens in Chinese. Use Settings to switch to English. Work with your own
-audio and licensed model files. No voice model weights are bundled. Back up your
-project ZIP before clearing site data. The server only listens on this computer.
+三   保存工程和恢复
+
+     工程 ZIP 内有音频和参数，需妥善保管。权重与私人授权资料请另行保管。
+     同一浏览器、同一站点的 2.0 工程会迁移为副本。换设备、浏览器或站点时，
+     可从「项目库」打开原来的 ZIP。请保留旧版备份，2.0 无法回读 3.0 工程。
+     隐私窗口、系统清理和空间不足都可能使浏览器存档丢失。
+     若系统保存窗口取消，可取消勾选直接写入，改用浏览器下载并预留足够空间。
+     编码中断后从已有母带重新导出。视频支持取决于浏览器，建议先保留无损音频。
+     首次使用请等离线缓存完成。需要的音色另行安装，之后仍用相同地址打开。
+     许可见 studio-3/licenses/ 。这里的启动器只读本机静态站，不接收文件上传。
+
+Vela Studio 3.0 · Aurora preview
+Extract the complete ZIP, open one launcher and keep it running. If an unsigned
+build is blocked, leave system protections in place. With Node 20+ you can run
+node start.mjs from the extracted folder instead. Open the address above and
+switch the language in Settings. Try an isolated dry vocal, choose Lumen or
+Amber and approve the on-device installation. Render, listen at low volume,
+then save both an audio export and a project ZIP. The two synthetic timbres
+do not represent people or characters. No trained RVC models are bundled.
+Use only material you have permission to process. Keep model backups separate.

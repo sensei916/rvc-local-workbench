@@ -41,4 +41,27 @@ for (const f of readdirSync('dist', { recursive: true, withFileTypes: true }).fi
   )
 }
 assert.deepEqual(JSON.parse(readFileSync('src/engine/assets/authorized.json', 'utf8')), [])
+const palettes = JSON.parse(readFileSync('src/engine/palette/catalog.json', 'utf8'))
+const manifest = JSON.parse(read('palettes/models/manifest.json'))
+const authorized = new Set()
+for (const p of Object.values(palettes)) {
+  const s = manifest[p.key]
+  assert.equal(s.sha256, p.hash)
+  assert.equal(s.totalSize, p.bytes)
+  assert.equal(s.chunks.length, p.pieces)
+  const parts = s.chunks.map((chunk, i) => {
+    assert.match(chunk, /^models\/(?:lumen|amber)-\d\d\.afm$/)
+    const name = 'palettes/' + chunk
+    assert(!authorized.has(name) && listed.has(name))
+    authorized.add(name)
+    const data = read(name)
+    assert.equal(createHash('sha256').update(data).digest('hex'), s.chunkSha256[i])
+    return data
+  })
+  const bytes = Buffer.concat(parts)
+  assert.equal(bytes.length, p.bytes)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), p.hash)
+}
+assert.deepEqual(new Set([...listed].filter((n) => n.endsWith('.afm'))), authorized)
+assert.equal(Object.keys(manifest).length, Object.keys(palettes).length)
 console.log('Release audit OK', release)

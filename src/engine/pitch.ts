@@ -58,10 +58,7 @@ export function adapt(hz: PCM, o: Controls) {
     if (f > 0) {
       st[i] = 12 * Math.log2(f / center)
       for (let j = last + 1; j < i; j++)
-        st[j] =
-          last < 0
-            ? st[i]
-            : st[last] + ((st[i] - st[last]) * (j - last)) / (i - last)
+        st[j] = last < 0 ? st[i] : st[last] + ((st[i] - st[last]) * (j - last)) / (i - last)
       last = i
     }
   })
@@ -71,20 +68,12 @@ export function adapt(hz: PCM, o: Controls) {
     for (let j = -20; j <= 20; j++) m += st[clamp(i + j, 0, hz.length - 1)] / 41
     const low = clamp((-m - 3) / 9)
     high = clamp(clamp((m - 2.5) / 6), high - 0.04, high + 0.04)
-    index[i] =
-      o.indexRate * (1 - o.registerAdaptation * Math.max(0.3 * low, 0.7 * high))
-    protect[i] =
-      o.protect * (1 - o.registerAdaptation * Math.max(0.4 * low, 0.65 * high))
-    offset = clamp(
-      2 * o.registerPitch * (low - high),
-      offset - 0.05,
-      offset + 0.05,
-    )
+    index[i] = o.indexRate * (1 - o.registerAdaptation * Math.max(0.3 * low, 0.7 * high))
+    protect[i] = o.protect * (1 - o.registerAdaptation * Math.max(0.4 * low, 0.65 * high))
+    offset = clamp(2 * o.registerPitch * (low - high), offset - 0.05, offset + 0.05)
     if (v && o.filterRadius)
       v = median(
-        hz
-          .slice(Math.max(0, i - o.filterRadius), i + o.filterRadius + 1)
-          .filter((x) => x > 0),
+        hz.slice(Math.max(0, i - o.filterRadius), i + o.filterRadius + 1).filter((x) => x > 0),
       )
     return v * 2 ** ((offset + o.pitch) / 12)
   })
@@ -98,9 +87,7 @@ export function suggest(f0: PCM, target: number, rate: number, song: boolean) {
     source = median(sorted)
   const wide = 12 * Math.log2(end / start) > 18,
     complex = wide || end > 600
-  let pitch = target
-    ? clamp(Math.round(12 * Math.log2(target / source)), -12, 12)
-    : 0
+  let pitch = target ? clamp(Math.round(12 * Math.log2(target / source)), -12, 12) : 0
   if (song)
     pitch = wide
       ? 0
@@ -128,10 +115,7 @@ export function mel(x: PCM) {
     t = new Float32Array(1024),
     z = new Float32Array(2048),
     mag = new Float32Array(513)
-  let edges = Float64Array.from(
-    { length: 130 },
-    (_, i) => 730 * (8700 / 730) ** (i / 129) - 700,
-  )
+  let edges = Float64Array.from({ length: 130 }, (_, i) => 730 * (8700 / 730) ** (i / 129) - 700)
   let win = t.map((_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / 512))
   for (let i = 0; i * 160 <= x.length; i++) {
     for (let j = 0; j < 1024; j++) {
@@ -154,11 +138,7 @@ export function mel(x: PCM) {
   }
   return arr
 }
-export function decodePitch(
-  data: PCM,
-  dims: readonly number[],
-  frames: number,
-) {
+export function decodePitch(data: PCM, dims: readonly number[], frames: number) {
   check(data)
   const f0 = new Float32Array(frames),
     conf = f0.slice()
@@ -167,11 +147,9 @@ export function decodePitch(
       f0: data.slice(0, frames).map((f) => (f >= 40 && f <= 2000 ? f : 0)),
       conf: conf.fill(1),
     }
-  if (dims.length !== 3 || !dims.includes(360) || data.length < 360 * frames)
-    throw Error('RMVPE')
+  if (dims.length !== 3 || !dims.includes(360) || data.length < 360 * frames) throw Error('RMVPE')
   for (let i = 0; i < frames; i++) {
-    const bin = (k: number) =>
-      dims[2] === 360 ? data[i * 360 + k] : data[k * dims[2] + i]
+    const bin = (k: number) => (dims[2] === 360 ? data[i * 360 + k] : data[k * dims[2] + i])
     let max = 0
     for (let k = 1; k < 360; k++) if (bin(k) > bin(max)) max = k
     conf[i] = bin(max)
@@ -207,27 +185,40 @@ export function codebook(raw: ArrayBuffer) {
 export function neighbors(query: PCM, book: ReturnType<typeof codebook>) {
   const { n, d, centers } = book
   if (check(query).length !== d) throw Error('DIM')
-  const best: { dist: number; id: number }[] = []
+  // Sorted insertion is stable for equal distances and never mutates the
+  // order of terms in either the distance or weighted-feature reductions.
+  const distances = new Float64Array(8)
+  const offsets = new Uint32Array(8)
+  let count = 0
   for (let i = 0; i < n; i++) {
+    const offset = i * d
     let dist = 0
-    for (let j = 0; j < d; j++) dist += (query[j] - centers[i * d + j]) ** 2
-    if (best.length === 8 && dist >= best[7].dist) continue
-    best.push({ dist, id: i })
-    best.sort((a, b) => a.dist - b.dist)
-    if (best.length > 8) best.pop()
+    for (let j = 0; j < d; j++) dist += (query[j] - centers[offset + j]) ** 2
+    if (count === 8 && dist >= distances[7]) continue
+    let k = Math.min(count, 7)
+    while (k > 0 && dist < distances[k - 1]) {
+      distances[k] = distances[k - 1]
+      offsets[k] = offsets[k - 1]
+      k--
+    }
+    distances[k] = dist
+    offsets[k] = offset
+    count = Math.min(8, count + 1)
   }
-  const m = best[0].dist
-  const weights = best.map((v) =>
-      m === 0 ? Number(v.dist === 0) : (m / v.dist) ** 2,
-    ),
-    sum = weights.reduce((s, v) => s + v, 0)
-  return check(
-    query.map(
-      (_, j) =>
-        best.reduce((s, v, k) => s + centers[v.id * d + j] * weights[k], 0) /
-        sum,
-    ),
-  )
+  const min = distances[0]
+  let sum = 0
+  for (let i = 0; i < count; i++) {
+    const weight = min === 0 ? Number(distances[i] === 0) : (min / distances[i]) ** 2
+    distances[i] = weight
+    sum += weight
+  }
+  const output = new Float32Array(d)
+  for (let j = 0; j < d; j++) {
+    let v = 0
+    for (let i = 0; i < count; i++) v += centers[offsets[i] + j] * distances[i]
+    output[j] = v / sum
+  }
+  return check(output)
 }
 
 // Bound retrieval displacement relative to the original feature norm, even at indexRate=1.
@@ -239,11 +230,6 @@ export function safeNeighbor(query: PCM, book: ReturnType<typeof codebook>) {
     energy += query[i] * query[i]
     delta += (target[i] - query[i]) ** 2
   }
-  const scale = Math.min(
-    1,
-    Math.sqrt((energy * 1.44 + query.length * 1e-12) / (delta + 1e-30)),
-  )
-  return scale === 1
-    ? target
-    : check(query.map((v, i) => v + scale * (target[i] - v)))
+  const scale = Math.min(1, Math.sqrt((energy * 1.44 + query.length * 1e-12) / (delta + 1e-30)))
+  return scale === 1 ? target : check(query.map((v, i) => v + scale * (target[i] - v)))
 }

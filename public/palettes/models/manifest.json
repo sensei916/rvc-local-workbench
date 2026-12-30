@@ -1,0 +1,62 @@
+{
+  "aurora-lumen.afm": {
+    "sha256": "e2e931193a14b3ac5dbc081abf657910a05c0261c110424ba727d2324a43c9cd",
+    "totalSize": 87072,
+    "chunks": [
+      "models/lumen-00.afm",
+      "models/lumen-01.afm",
+      "models/lumen-02.afm",
+      "models/lumen-03.afm",
+      "models/lumen-04.afm",
+      "models/lumen-05.afm",
+      "models/lumen-06.afm",
+      "models/lumen-07.afm",
+      "models/lumen-08.afm",
+      "models/lumen-09.afm",
+      "models/lumen-10.afm"
+    ],
+    "chunkSha256": [
+      "2259a28485d45dac3744f98b97af8e8a07c704e72d0069cef0e844fda84a03db",
+      "63658822b5b68f25ada583ac2266e1bf953fcb6eea644d966527867e35abd721",
+      "3170a0cbc240e51d8abb829383e5fd6e2737bab9509b96e2d05eb83646803eb8",
+      "78cedde63ba7b6c7af66b68bdae5f24eb80a00a99fa5a3bd8ffc45627f649e06",
+      "f7bac718158d19894bb433d77b86c89f99f4702036aa7f514ed205b4f6ed0262",
+      "56cc758a37771202746bb63142a0e2793575187b19c00a2bae424a3e9895296a",
+      "559c8c8b2222bb55c06a651c2b792287c7f0d7802429875c08bca59be593896f",
+      "7cda51cbdd80a3173cfed89df05ea4268b36eab00a60936b4d16622a394fd2f3",
+      "76c298b124ef8494a6fd496d539fc998c8c58f1ce76ba8e3103b07218445631f",
+      "760aa69fe8ff2c4c9bf4cd5dd71bb18dee7068d6df033ec26b5d65364d62b4b2",
+      "0c049dcf58a5ef042c424f417e0a5a70ecc7b2e114647ff7cc7d1e6f29124d58"
+    ]
+  },
+  "aurora-amber.afm": {
+    "sha256": "867096ffd6c655e38c85e6f027c14da813610f0b085f7c263107c52a9bbb6613",
+    "totalSize": 87072,
+    "chunks": [
+      "models/amber-00.afm",
+      "models/amber-01.afm",
+      "models/amber-02.afm",
+      "models/amber-03.afm",
+      "models/amber-04.afm",
+      "models/amber-05.afm",
+      "models/amber-06.afm",
+      "models/amber-07.afm",
+      "models/amber-08.afm",
+      "models/amber-09.afm",
+      "models/amber-10.afm"
+    ],
+    "chunkSha256": [
+      "c273cbafaf37436b929bd493fd637d3c156201253d865b713c9d205b8197ec9a",
+      "1330a291da77ea75bbfb0861a359042c56c06019f197f96339eaaa5e0c8d4611",
+      "e973f38c37819485edf9bdef9534ab54d8aacfdcddf2ff303c2f91789b8d7569",
+      "1c4f982766962b972f634c6e58d890c835981a38e14baac346a485329a07847a",
+      "d090b5ebe8ae201183f5076c303f3d20cd6fdbdc9a06701bd1056c528bdcfff1",
+      "3dbf0dec17ffa6282a0f1b85ad95173069ed0a40087ffcfb870fa4e823ea7556",
+      "51bdd7646b0dd3ad3223bb2dbccac7922be84a78f305621f513c581931a0b5a4",
+      "004433ab5ac883b59e6d5e5b05460422d2748adbdd6106b137414e2592e9eeb3",
+      "e67fd9eaf3c4772c9e10fa9b49722e4565ae687430aa380ad4ab26e9e04da4d7",
+      "180c477fc6abd25ededd6a4b89c18766a8979a56da2a3e7bf6998d91c00961d8",
+      "24989ce17b865294b2189045f0518c2e0fd9d2562f18a2fedac2cc7d54e52a90"
+    ]
+  }
+}

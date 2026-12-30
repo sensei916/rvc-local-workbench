@@ -1,4 +1,4 @@
-import { openDB } from 'idb'
+import { isolated } from '../../projects/database'
 import registry from './models.json'
 import grants from './authorized.json'
 
@@ -38,15 +38,17 @@ export const isPrivateBase = (key: string) =>
     'Kim_Vocal_2.onnx',
   ].includes(key)
 export const privateKey = (key: string, hash: string) => 'private/' + hash + '/' + key
-const db = () =>
-  openDB('vela-resonance-rights', 1, {
-    upgrade(d) {
-      d.createObjectStore('local')
-      d.createObjectStore('remotes')
-      d.createObjectStore('active')
-      d.createObjectStore('runs')
-    },
-  })
+const db = isolated(
+  'vela-aurora-rights-v3',
+  'vela-resonance-rights',
+  (d) => {
+    d.createObjectStore('local')
+    d.createObjectStore('remotes')
+    d.createObjectStore('active')
+    d.createObjectStore('runs')
+  },
+  ['local', 'active', 'remotes'],
+)
 const proof = (key: string, hash: string) => key + '@' + hash
 export function validatePermit(p: Permit): Permit {
   if (
@@ -91,7 +93,14 @@ export async function registerPermits(entries: Permit[]) {
   const checked = entries.map(validatePermit)
   const d = await db(),
     tx = d.transaction('remotes', 'readwrite')
-  for (const p of checked) await tx.store.put(p, proof(p.key, p.sha256))
+  // A publisher may provide more than one independently licensed mirror of
+  // exactly the same artifact. Preserve them without broadening any grant.
+  for (const p of checked) {
+    const k = proof(p.key, p.sha256)
+    const legacy = (await tx.store.get(k)) as Permit | undefined
+    if (legacy?.source === p.source) await tx.store.delete(k)
+    await tx.store.put(p, [k, p.source])
+  }
   await tx.done
 }
 export async function allPermits() {
@@ -176,7 +185,7 @@ export function chooseAccess(
     const profiles = permits.filter(
       (p) => p.profile === 'private-base' && p.key === key && p.sha256 !== pinned[key],
     )
-    if (new Set(profiles.map((p) => p.sha256)).size > 1)
+    if (new Set(profiles.map((p) => p.sha256 + '@' + p.bytes)).size > 1)
       throw Error('AMBIGUOUS PRIVATE PROFILE · ' + key)
     const personal = profiles[0]
     const expected = personal?.sha256 ?? pinned[key]

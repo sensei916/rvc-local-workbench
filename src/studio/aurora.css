@@ -1,0 +1,358 @@
+.aurora .palette-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.aurora .palette-options > button {
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--ink);
+  border: 1px solid var(--edge2);
+  font-weight: 650;
+  background: var(--lit);
+  border-radius: 14px;
+  min-height: 42px;
+}
+.aurora .palette-options > button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  background: var(--glass);
+}
+.aurora .palette-options small,
+.aurora .palette-caption {
+  font-size: 11px;
+  color: var(--sub);
+  font-weight: 500;
+}
+.aurora .palette-caption {
+  display: block;
+  margin-top: 8px;
+}
+/* Keep the picker, installer and favorite in separate hit regions.
+   The former absolute-positioned heart covered the install target. */
+.aurora .shelf-row,
+.aurora .model-row:has(.install-action) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.aurora .shelf-row .lib-entry,
+.aurora .model-row:has(.install-action) .model-main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.aurora .shelf-row .lib-entry {
+  padding-right: 4px;
+  gap: 7px;
+}
+.aurora .shelf-row .lib-entry > span:last-child {
+  min-width: 0;
+}
+.aurora .shelf-row > .icon.favorite {
+  position: static;
+  flex: none;
+  width: 33px;
+  min-height: 36px;
+}
+.aurora .shelf-row:has(.install-action) .voice-dot {
+  width: 31px;
+  height: 31px;
+  border-radius: 10px;
+}
+@media (max-width: 680px), (pointer: coarse) {
+  .aurora .shelf-row > .icon.favorite,
+  .aurora .install-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.aurora .install-action {
+  flex: 0 0 auto;
+  font-size: 0.85rem;
+  color: var(--ink);
+  background: var(--lit);
+  min-height: 36px;
+}
+.aurora .original-model a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 680px) {
+  .aurora .palette-options > button,
+  .aurora .install-action {
+    min-height: 44px;
+  }
+}
+
+.aurora .compose-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.aurora .compose-stack + .compose-stack {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.aurora .fx-recipes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aurora .auto-strip {
+  display: block;
+  width: 100%;
+  height: 65px;
+  color: var(--ink);
+  border: 1px solid var(--edge2);
+  background: var(--well);
+  border-radius: 12px;
+}
+.aurora .pitch-editor canvas {
+  touch-action: none;
+  height: 166px;
+}
+.aurora .pitch-editor .pitch-zoom {
+  width: 74px;
+}
+.aurora .note-navigation .number-box {
+  flex: 1;
+}
+.aurora .pitch-editor .segment button {
+  flex: 1;
+}
+.aurora .stereo-meter {
+  display: flex;
+  justify-content: space-between;
+  color: var(--sub);
+  gap: 6px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.aurora .stereo-meter b {
+  color: var(--text);
+}
+
+.aurora .arrange-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.aurora .arrange-tools .row {
+  gap: 8px;
+  min-width: 0;
+}
+.aurora .arrange-tools .row input[type='text'] {
+  min-width: 0;
+  flex: 1;
+}
+.aurora .arrange-lane,
+.aurora .compare-slot {
+  border-radius: 16px;
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--well);
+  border: 1px solid var(--edge);
+}
+.aurora .arrange-lane .text-btn,
+.aurora .mark-list .text-btn {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+}
+.aurora .arrange-lane .icon[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--lit);
+}
+.aurora .mark-list {
+  max-height: 210px;
+  overflow: auto;
+}
+.aurora .mark-list .text-btn {
+  flex: 1;
+  min-width: 0;
+}
+.aurora .mark-list .number-box {
+  flex: 0 1 106px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+.aurora .arrange-tools .compose-stack + .compose-stack {
+  margin-top: 0;
+  padding-top: 10px;
+  border: none;
+}
+.aurora .tool-row {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  max-width: 100%;
+  scrollbar-width: thin;
+}
+.aurora .tool-row > *:not(.flex-fill) {
+  flex: none;
+}
+.aurora .lanes:not([data-mode='move']) {
+  touch-action: none;
+  cursor: crosshair;
+}
+.aurora .lanes:not([data-mode='move']) :is(.clip, .marker-pin, .trim) {
+  pointer-events: none;
+}
+.aurora .loop-notice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 3px 14px;
+  background: var(--lit);
+  color: var(--ink);
+  font-size: 12px;
+}
+.aurora .loop-notice .text-btn {
+  min-height: 24px;
+}
+.aurora .cycle-band,
+.aurora .selection-rect {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--ink);
+  background: var(--lit);
+  z-index: 4;
+}
+.aurora .cycle-band {
+  top: 0;
+  bottom: 0;
+  border-block: 0;
+  opacity: 0.68;
+}
+.aurora .selection-rect {
+  border-radius: 6px;
+  z-index: 8;
+}
+.aurora .marker-pin {
+  position: absolute;
+  z-index: 6;
+  top: 1px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--solid);
+  background: var(--ink);
+  font-size: 10px;
+  height: 16px;
+  border-radius: 4px;
+  padding: 0 6px;
+  max-width: 144px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.aurora .clip[data-lock] {
+  cursor: default;
+  border: 1px dashed color-mix(in srgb, var(--text) 40%, transparent);
+}
+.aurora .clip-face b svg,
+.aurora .track-title b svg {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-inline-end: 4px;
+}
+.aurora .compare-open {
+  flex: none;
+}
+@media (max-width: 670px) {
+  .aurora .arrange-tools {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .aurora .bus-row {
+    gap: 7px;
+  }
+  .aurora .bus-row .compare-open {
+    padding-inline: 8px;
+  }
+}
+
+.aurora .quick-settings {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 14px;
+}
+.aurora .quick-settings .segment {
+  flex: 1;
+  font-size: 12px;
+}
+.aurora .quick-settings .segment button {
+  padding-inline: 6px;
+  gap: 3px;
+  min-height: 32px;
+}
+.aurora .quick-settings .mini {
+  padding-inline: 8px;
+}
+.aurora .quick-settings + .generate-row {
+  margin-top: 13px;
+}
+.aurora .quick-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px;
+}
+.aurora .quick-edit-grid .compose-stack {
+  border: none;
+  padding: 0;
+}
+.aurora .media-item {
+  padding: 13px 4px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.aurora button.media-item:hover {
+  background: var(--lit);
+}
+.aurora .media-item b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 690px) {
+  .aurora .quick-edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .aurora .quick-settings .segment button {
+    min-height: 40px;
+  }
+}
+
+.aurora .filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 9px;
+  align-items: end;
+  margin: 12px 0;
+}
+.aurora .filter-grid .field {
+  min-width: 0;
+}
+.aurora .resource-impact {
+  display: block;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

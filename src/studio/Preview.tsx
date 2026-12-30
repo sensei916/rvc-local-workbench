@@ -8,7 +8,8 @@ import { Dialog, Slider, Wave, nameOf, sr, secondsText } from './ui'
 import { sourceOf, pitchPlan, type Project, type Clip } from '../timeline/model'
 import type { Summary } from '../engine/analysis/contour'
 import { clamp } from '../engine/dsp'
-import { matchLevels, readAudio } from '../workers/studio'
+import { representative } from '../timeline/phrases'
+import { matchLevels, readExcerpt } from '../workers/studio'
 type Props = {
   p: Project
   c: Clip
@@ -45,8 +46,12 @@ export function Preview({
   const a = c.from / s.rate,
     b = c.until / s.rate,
     duration = Math.min(10, b - a)
-  const [start, at] = useState(clamp(summary?.report.bestStartSec ?? a, a, b - duration))
-  const allowed = voices.filter((v) => v.status?.ready)
+  const [start, at] = useState(() =>
+    summary ? representative(summary.pitch, s, c, summary.report.bestStartSec) : a,
+  )
+  const allowed = voices.filter(
+    (v) => v.status?.ready && !(c.mode === 'song' && v.id.startsWith('aurora-')),
+  )
   const [selected, set] = useState<string[]>(
     c.voice && allowed.some((v) => v.id === c.voice) ? [c.voice] : [],
   )
@@ -58,13 +63,17 @@ export function Preview({
     run(
       async (task) => {
         stop()
-        const input = await readAudio(s, task)
-        const range = [start, start + duration] as const
         const first = Math.round(start * s.rate),
           n = Math.min(s.length - first, Math.round(duration * s.rate))
+        const offset = Math.max(0, first - s.rate),
+          end = Math.min(s.length, first + n + s.rate)
+        const input = await readExcerpt(s, offset, end, task)
+        const range = [(first - offset) / s.rate, (first + n - offset) / s.rate] as const
         const dry = new AudioBuffer({ length: n, sampleRate: s.rate, numberOfChannels: s.channels })
         for (let i = 0; i < s.channels; i++)
-          dry.getChannelData(i).set(input.getChannelData(i).subarray(first, first + n))
+          dry
+            .getChannelData(i)
+            .set(input.getChannelData(i).subarray(first - offset, first - offset + n))
         const rows: Render[] = []
         if (selected.length) {
           const req = {
@@ -74,7 +83,7 @@ export function Preview({
             scene: c.scene,
             overrides: c.controls,
             previewRangeSec: range,
-            pitchSteps: pitchPlan({ ...c, from: first, until: first + n }, s),
+            pitchSteps: pitchPlan(c, s, first, first + n),
           }
           const keys = await approval(await e.inspectConversionAssets(req, c.mode, selected), {
             ...task,

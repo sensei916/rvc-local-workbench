@@ -1,4 +1,5 @@
 import { memo, backend, fingerprint } from './runtime/intermediates'
+import { DeviceGuard, type ComputeDevice } from './runtime/device'
 import { SessionPool } from './runtime/session-pool'
 import { signalHash } from '../projects/store'
 import { contextModel } from './assets/relative-attention'
@@ -63,6 +64,7 @@ const retained = new SessionPool<Net>(
   memory < 4 ? 0 : 2,
   (memory < 4 ? 0 : memory < 8 ? 240 : 384) * 1024 * 1024,
 )
+const devices = new DeviceGuard()
 const runtimes = new WeakMap<Net, string>()
 const threads = globalThis.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 4) : 1
 async function configure() {
@@ -79,8 +81,13 @@ async function session<T>(
 ) {
   const hash = access.hashes[key]
   if (!hash) throw Error('UNAUTHORIZED · ' + key)
-  await (configured ??= configure())
-  for (const provider of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
+  await (configured ??= configure().catch((error) => {
+    // A failed cold runtime download must not poison this worker forever.
+    configured = undefined
+    throw error
+  }))
+  if (gpu && devices.lost) report('backend', 0, 'WebGPU → WASM · DEVICE LOST')
+  for (const provider of gpu && !devices.lost ? ['webgpu', 'wasm'] : ['wasm']) {
     const name = provider === 'webgpu' ? 'WebGPU' : 'WASM SIMD × ' + threads
     const keyId = [key, hash, provider, threads].join(':')
     try {
@@ -97,12 +104,22 @@ async function session<T>(
         },
         async (net) => {
           runtimes.set(net, provider === 'webgpu' ? 'WebGPU/f32' : backend(threads))
+          if (provider === 'webgpu') {
+            const device = (await ort.env.webgpu.device) as ComputeDevice | undefined
+            return devices.checked(device, () => {
+              report('backend', 0, name)
+              return work(net)
+            })
+          }
           report('backend', 0, name)
           return await work(net)
         },
       )
     } catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw e
       if (provider === 'webgpu') {
+        devices.note(e)
+        if (devices.lost) await retained.clear()
         report('backend', 0, 'WebGPU → WASM · ' + key + ' · ' + String(e).slice(0, 90))
       } else {
         const detail = String(e).slice(0, 185)
@@ -171,39 +188,56 @@ function feeds(
   hz: PCM,
   phase: Float64Array,
   v: Voice,
+  names: readonly string[],
 ): Feeds {
   const n = hz.length,
     upp = v.rate / 100
-  const rnd = Float32Array.from(
-    { length: n * 192 },
-    (_, i) => gaussian((i % n) + start, 1009 + Math.floor(i / n)) * v.noise,
-  )
-  const noise = Float32Array.from({ length: n * upp }, (_, i) => gaussian(start * upp + i, 74417))
-  const excitation = noise.map((z, i) => {
-    const frame = Math.floor(i / upp),
-      f = hz[frame],
-      cycles = (phase[start + frame] ?? 0) + (f * ((i % upp) + 1)) / v.rate
-    return f ? 0.1 * Math.sin(2 * Math.PI * (cycles % 1)) + 0.003 * z : z / 30
-  })
-  const min = Math.log1p(50 / 700),
-    span = Math.log1p(1100 / 700) - min
-  const pitch = hz.map((f) =>
-    Math.max(1, Math.min(255, Math.round(1 + (254 * (Math.log1p(f / 700) - min)) / span))),
-  )
-  const f0 = float(hz, [1, n]),
-    shape = [1, noise.length, 1]
-  return {
-    phone: float(phone, [1, n, d]),
-    phone_lengths: ints([n]),
-    pitch: ints(pitch, [1, n]),
-    nsff0: f0,
-    pitchf: f0,
-    sid: ints([0]),
-    ds: ints([0]),
-    rnd: float(rnd, [1, 192, n]),
-    source_noise: float(noise, shape),
-    source_excitation: float(excitation, shape),
+  // Honor each graph's declared inputs. The excitation, when requested, still
+  // uses the same absolute index, Float32 noise rounding and contiguous phase.
+  const out: Feeds = { phone: float(phone, [1, n, d]) }
+  if (names.includes('phone_lengths')) out.phone_lengths = ints([n])
+  if (names.includes('sid')) out.sid = ints([0])
+  if (names.includes('ds')) out.ds = ints([0])
+  if (names.includes('pitch')) {
+    const min = Math.log1p(50 / 700),
+      span = Math.log1p(1100 / 700) - min
+    const pitch = hz.map((f) =>
+      Math.max(1, Math.min(255, Math.round(1 + (254 * (Math.log1p(f / 700) - min)) / span))),
+    )
+    out.pitch = ints(pitch, [1, n])
   }
+  if (names.includes('nsff0') || names.includes('pitchf')) {
+    const f0 = float(hz, [1, n])
+    if (names.includes('nsff0')) out.nsff0 = f0
+    if (names.includes('pitchf')) out.pitchf = f0
+  }
+  if (names.includes('rnd')) {
+    const rnd = new Float32Array(n * 192)
+    for (let k = 0; k < 192; k++)
+      for (let i = 0; i < n; i++) rnd[k * n + i] = gaussian(i + start, 1009 + k) * v.noise
+    out.rnd = float(rnd, [1, 192, n])
+  }
+  if (names.includes('source_noise') || names.includes('source_excitation')) {
+    const noise = new Float32Array(n * upp),
+      shape = [1, noise.length, 1]
+    for (let i = 0; i < noise.length; i++) noise[i] = gaussian(start * upp + i, 74417)
+    if (names.includes('source_noise')) out.source_noise = float(noise, shape)
+    if (names.includes('source_excitation')) {
+      const excitation = out.source_noise ? new Float32Array(noise.length) : noise
+      for (let frame = 0; frame < n; frame++) {
+        const base = phase[start + frame] ?? 0,
+          f = hz[frame]
+        for (let k = 0; k < upp; k++) {
+          const i = frame * upp + k,
+            z = noise[i]
+          const cycles = base + (f * (k + 1)) / v.rate
+          excitation[i] = f ? 0.1 * Math.sin(2 * Math.PI * (cycles % 1)) + 0.003 * z : z / 30
+        }
+      }
+      out.source_excitation = float(excitation, shape)
+    }
+  }
+  return out
 }
 async function voice(
   x: PCM,
@@ -270,23 +304,45 @@ async function voice(
         for (const { pos, count, start, n } of windows(hz.length)) {
           const features = cache?.get(pos) ?? (await extract(hubert!, start, n))
           if (features.length / d < Math.floor(n / 2) - 1) throw Error('HuBERT LENGTH')
-          const phone = new Float32Array(n * d)
-          for (let i = 0; i < n; i += 2) {
-            const offset = Math.min(features.length - d, (i / 2) * d),
-              query = features.subarray(offset, offset + d)
-            const nearest = safeNeighbor(query, book)
-            for (let j = i; j < Math.min(i + 2, n); j++) {
-              const id = Math.max(0, Math.min(hz.length - 1, start + j))
-              const mix =
-                ctrl.index[id] * (hz[id] || ctrl.protect[id] >= 0.5 ? 1 : ctrl.protect[id])
-              for (let k = 0; k < d; k++)
-                phone[j * d + k] = query[k] + mix * (nearest[k] - query[k])
+          const retrieve = async () => {
+            const retrieved = new Float32Array(n * d)
+            for (let i = 0; i < n; i += 2) {
+              const offset = Math.min(features.length - d, (i / 2) * d),
+                query = features.subarray(offset, offset + d)
+              const nearest = safeNeighbor(query, book)
+              for (let j = i; j < Math.min(i + 2, n); j++) {
+                const id = Math.max(0, Math.min(hz.length - 1, start + j))
+                const mix =
+                  ctrl.index[id] * (hz[id] || ctrl.protect[id] >= 0.5 ? 1 : ctrl.protect[id])
+                for (let k = 0; k < d; k++)
+                  retrieved[j * d + k] = query[k] + mix * (nearest[k] - query[k])
+              }
             }
+            return retrieved
           }
+          const phone = gpu
+            ? await retrieve()
+            : await memo(
+                'retrieval',
+                [
+                  access.hashes[bookKey(v)],
+                  access.hashes[v.encoder],
+                  d,
+                  n,
+                  start,
+                  await fingerprint(features),
+                  await fingerprint(part(ctrl.index, start, n)),
+                  await fingerprint(part(ctrl.protect, start, n)),
+                  await fingerprint(part(hz, start, n)),
+                ],
+                retrieve,
+                () => report('resume', 0, 'PPRI · ' + start),
+              )
           // Phone content includes PPRI retrieval and protection. Excitation uses
           // absolute start and accumulated phase, not just the local pitch curve.
           const f0 = part(ctrl.f0, start, n)
-          const make = async () => (await run(rvc, feeds(phone, d, start, f0, phase, v))).data
+          const make = async () =>
+            (await run(rvc, feeds(phone, d, start, f0, phase, v, rvc.inputNames))).data
           const data = gpu
             ? await make()
             : await memo(

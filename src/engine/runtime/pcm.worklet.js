@@ -7,6 +7,7 @@ class Capture extends AudioWorkletProcessor {
     this.active = true
     this.port.onmessage = ({ data }) => {
       this.active = data === 'resume'
+      if (data === 'pause') this.flush()
       if (data === 'stop') {
         this.flush()
         this.port.postMessage(null)

@@ -1,5 +1,6 @@
 import type { Settings, Scene } from '../contracts/engine'
 import { clamp } from '../engine/dsp'
+import { atPhrase, shiftPhrase, type Phrase } from './phrases'
 // Common integer clock for native 32/40/44.1/48/88.2/96/192 kHz sources.
 // A clip's source trim is always in the original source's samples.
 export const ticks = 141120000
@@ -16,8 +17,10 @@ export const audioRoles = [
   'effect',
 ] as const
 export type Role = (typeof audioRoles)[number]
-export type Effect = 'hp' | 'eq' | 'deess' | 'compress' | 'gate' | 'saturate' | 'reverb' | 'delay'
+export type Effect =
+  'lp' | 'hp' | 'eq' | 'deess' | 'compress' | 'gate' | 'saturate' | 'reverb' | 'delay'
 export type FX = {
+  lp?: number
   hp: number
   eqHz: number
   eqDb: number
@@ -33,6 +36,7 @@ export type FX = {
   bypass: boolean
 }
 export const defaultsFX = (): FX => ({
+  lp: 16500,
   hp: 78,
   eqHz: 2200,
   eqDb: 1.5,
@@ -64,6 +68,7 @@ export type Clip = {
   at: number
   from: number
   until: number
+  locked?: boolean
   voice: string
   binding?: string
   mode: 'voice' | 'song'
@@ -71,6 +76,10 @@ export type Clip = {
   controls: Partial<Settings>
   curve: Point[]
   vibrato: number
+  vibratoRate?: number
+  phrases?: Phrase[]
+  wet?: number
+  tuneDry?: boolean
   speed: number
   gain: number
   fadeIn: number
@@ -87,14 +96,24 @@ export type Lane = {
   pan: number
   mute: boolean
   solo: boolean
+  hidden?: boolean
+  locked?: boolean
+  automation?: { gain: AutomationPoint[]; pan: AutomationPoint[] }
   send: number
   group: string
   fx: FX
   clips: Clip[]
 }
 export type ChannelGroup = { id: string; name: string; gain: number; mute: boolean }
-export type Project = {
-  version: 2
+export type Marker = { id: string; at: number; name: string }
+export type AutomationPoint = { at: number; value: number }
+export type Region = { from: number; until: number }
+export type ProjectV3 = {
+  version: 3
+  migratedFrom?: string
+  markers: Marker[]
+  region?: Region
+  loop?: boolean
   id: string
   title: string
   created: number
@@ -105,9 +124,18 @@ export type Project = {
   sources: Source[]
   tracks: Lane[]
   groups: ChannelGroup[]
-  master: { normalize: boolean; target: number; limit: boolean; fx: FX; rate: number }
+  master: {
+    ceiling?: number
+    normalize: boolean
+    target: number
+    limit: boolean
+    fx: FX
+    rate: number
+  }
 }
+export type Project = ProjectV3
 export type NativeResult = {
+  provider?: string
   key: string
   vocal: Source
   backing?: Source
@@ -121,8 +149,11 @@ export type Meter = {
   clips: number
   lufs: number
   spectrum: number[]
+  correlation?: number
+  width?: number
 }
 export type Bounce = {
+  graph?: import('../jobs/renderGraph').GraphLog[]
   projectKey: string
   master: Source
   raw: NativeResult[]
@@ -135,7 +166,8 @@ export type Bounce = {
 export type Session = { project: Project; bounce?: Bounce }
 export const colors = ['#6958e7', '#109f97', '#d87943', '#d6568d', '#397bd9', '#9e64c9', '#79a248']
 export const newProject = (title = ''): Project => ({
-  version: 2,
+  version: 3,
+  markers: [],
   id: uid(),
   title,
   created: Date.now(),
@@ -146,7 +178,7 @@ export const newProject = (title = ''): Project => ({
   sources: [],
   tracks: [],
   groups: [],
-  master: { normalize: true, target: -16, limit: true, fx: defaultsFX(), rate: 0 },
+  master: { ceiling: -1.05, normalize: true, target: -16, limit: true, fx: defaultsFX(), rate: 0 },
 })
 export const newLane = (name: string, role: Role = 'lead', color = 0): Lane => ({
   id: uid(),
@@ -281,15 +313,22 @@ export function pitchOffset(points: Point[], sample: number) {
   if (!b) return a.steps
   return a.steps + ((b.steps - a.steps) * (sample - a.sample)) / (b.sample - a.sample)
 }
-export function pitchPlan(c: Clip, s: Source) {
-  if (!c.curve.length && !c.vibrato) return
-  const count = Math.ceil(((c.until - c.from) / s.rate) * 100)
-  return Float32Array.from(
-    { length: count },
-    (_, i) =>
-      pitchOffset(c.curve, c.from + (i * s.rate) / 100) +
-      c.vibrato * Math.sin((i / 100) * 2 * Math.PI * 5.3),
-  )
+export function pitchPlan(c: Clip, s: Source, from = c.from, until = c.until) {
+  if (!c.curve.length && !c.vibrato && !c.phrases?.some((v) => v.steps * v.amount || v.vibrato))
+    return
+  const count = Math.ceil(((until - from) / s.rate) * 100)
+  return Float32Array.from({ length: count }, (_, i) => {
+    const sample = from + (i * s.rate) / 100,
+      t = (sample - c.from) / s.rate,
+      note = atPhrase(c.phrases, sample)
+    return clamp(
+      pitchOffset(c.curve, sample) +
+        c.vibrato * Math.sin(t * 2 * Math.PI * (c.vibratoRate ?? 5.3)) +
+        (note ? shiftPhrase(note, sample, s.rate) : 0),
+      -12,
+      12,
+    )
+  })
 }
 export const inputOf = (c: Clip) => ({
   source: c.source,
@@ -301,14 +340,19 @@ export const inputOf = (c: Clip) => ({
   controls: c.controls,
   curve: c.curve,
   vibrato: c.vibrato,
+  vibratoRate: c.vibratoRate,
+  // Expression is a mix-stage operation. A level edit must not trigger inference.
+  phrases: (c.phrases ?? [])
+    .filter((x) => x.steps * x.amount || x.vibrato)
+    .map(({ gain, ...note }) => note),
 })
 export function soundOf(p: Project) {
   const { tracks, groups, master } = p
   // No dates, project titles or waveform display state participate in a render.
   return {
-    tracks: tracks.map(({ clips, name, color, ...t }) => ({
+    tracks: tracks.map(({ clips, name, color, hidden, locked, ...t }) => ({
       ...t,
-      clips: clips.map(({ name, ...c }) => c),
+      clips: clips.map(({ name, locked, ...c }) => c),
     })),
     groups: groups.map(({ name, ...g }) => g),
     master,
@@ -323,13 +367,34 @@ export function restored(p: Project): Project {
     id: uid(),
     created: Date.now(),
     updated: Date.now(),
-    title: (p.title + ' · 副本').slice(0, 90),
+    title: p.title.slice(0, 90) + ' · 副本',
   }
 }
 export function change(p: Project, mutate: (draft: Project) => void) {
   const q = structuredClone(p)
   mutate(q)
-  q.updated = Date.now()
+  q.updated = Math.max(Date.now(), p.updated + 1)
+  if (q.region) {
+    q.region.until = Math.min(q.region.until, tick(lengthSeconds(q)))
+    if (q.region.until <= q.region.from) {
+      delete q.region
+      q.loop = false
+    }
+  }
+  for (const lane of p.tracks) {
+    const to = q.tracks.find((l) => l.id === lane.id)
+    if (lane.locked && (!to || JSON.stringify(lane.clips) !== JSON.stringify(to.clips)))
+      throw Error('TRACK LOCKED')
+    for (const c of lane.clips)
+      if (c.locked) {
+        const next = to?.clips.find((el) => el.id === c.id)
+        if (
+          !next ||
+          JSON.stringify({ ...c, locked: false }) !== JSON.stringify({ ...next, locked: false })
+        )
+          throw Error('CLIP LOCKED')
+      }
+  }
   const old = new Map(allClips(p).map((c) => [c.id, c]))
   for (const c of allClips(q)) {
     const before = old.get(c.id)
@@ -367,15 +432,17 @@ function checkFx(fx: FX) {
   demand(
     fx &&
       Array.isArray(fx.on) &&
-      fx.on.length <= 8 &&
+      fx.on.length <= 9 &&
+      new Set(fx.on).size === fx.on.length &&
       fx.on.every((e) =>
-        ['hp', 'eq', 'deess', 'compress', 'gate', 'saturate', 'reverb', 'delay'].includes(e),
+        ['hp', 'lp', 'eq', 'deess', 'compress', 'gate', 'saturate', 'reverb', 'delay'].includes(e),
       ) &&
       typeof fx.bypass === 'boolean',
     'PROJECT FX',
   )
   demand(
-    finite(fx.hp, 20, 1500) &&
+    (fx.lp === undefined || finite(fx.lp, 500, 22000)) &&
+      finite(fx.hp, 20, 1500) &&
       finite(fx.eqHz, 50, 20000) &&
       finite(fx.eqDb, -18, 18) &&
       finite(fx.eqQ, 0.1, 16) &&
@@ -392,7 +459,7 @@ function checkFx(fx: FX) {
 export function validateProject(p: Project) {
   demand(
     p &&
-      p.version === 2 &&
+      p.version === 3 &&
       key(p.id) &&
       text(p.title, 100) &&
       finite(p.created, 0, 1e15) &&
@@ -422,6 +489,23 @@ export function validateProject(p: Project) {
     demand(key(id) && !ids.has(id))
     ids.add(id)
   }
+  demand(
+    Array.isArray(p.markers) &&
+      p.markers.length <= 2048 &&
+      (p.migratedFrom === undefined || key(p.migratedFrom)),
+  )
+  for (const m of p.markers) {
+    unique(m.id)
+    demand(integer(m.at, 0, 14400 * ticks) && text(m.name, 100))
+  }
+  if (p.region !== undefined)
+    demand(
+      p.region &&
+        integer(p.region.from, 0, 14400 * ticks) &&
+        integer(p.region.until, p.region.from + 1, 14400 * ticks),
+    )
+  demand(p.loop === undefined || typeof p.loop === 'boolean')
+  demand(p.master.ceiling === undefined || finite(p.master.ceiling, -12, 0))
   for (const s of p.sources) {
     validSource(s)
     unique(s.id)
@@ -434,6 +518,26 @@ export function validateProject(p: Project) {
   for (const t of p.tracks) {
     unique(t.id)
     checkFx(t.fx)
+    demand(
+      (t.hidden === undefined || typeof t.hidden === 'boolean') &&
+        (t.locked === undefined || typeof t.locked === 'boolean'),
+    )
+    if (t.automation !== undefined) {
+      for (const prop of ['gain', 'pan'] as const) {
+        const a = t.automation?.[prop]
+        const range = prop === 'gain' ? [-72, 24] : [-1, 1]
+        demand(
+          Array.isArray(a) &&
+            a.length <= 8192 &&
+            a.every(
+              (pt, i) =>
+                integer(pt.at, 0, 14400 * ticks) &&
+                finite(pt.value, range[0], range[1]) &&
+                (!i || pt.at > a[i - 1].at),
+            ),
+        )
+      }
+    }
     demand(
       text(t.name, 260) &&
         audioRoles.includes(t.role) &&
@@ -448,6 +552,7 @@ export function validateProject(p: Project) {
     demand(Array.isArray(t.clips) && (clips += t.clips.length) <= 4096)
     for (const c of t.clips) {
       unique(c.id)
+      demand(c.locked === undefined || typeof c.locked === 'boolean')
       const s = sourceOf(p, c)
       demand(
         text(c.name, 260) &&
@@ -469,6 +574,24 @@ export function validateProject(p: Project) {
           ['natural', 'smooth', 'song', 'subtle'].includes(c.scene) &&
           finite(c.vibrato, 0, 2),
       )
+      demand(c.vibratoRate === undefined || finite(c.vibratoRate, 2, 10))
+      demand(c.tuneDry === undefined || typeof c.tuneDry === 'boolean')
+      demand(c.wet === undefined || finite(c.wet, 0, 1))
+      if (c.phrases !== undefined) {
+        demand(Array.isArray(c.phrases) && c.phrases.length <= 4096)
+        for (const [i, z] of c.phrases.entries()) {
+          demand(
+            integer(z.from, i ? c.phrases[i - 1].until : 0, s.length - 1) &&
+              integer(z.until, z.from + 1, s.length) &&
+              finite(z.steps, -12, 12) &&
+              finite(z.amount, 0, 1) &&
+              finite(z.slide, 0, 500) &&
+              finite(z.vibrato, 0, 2) &&
+              finite(z.rate, 2, 10) &&
+              finite(z.gain, -18, 12),
+          )
+        }
+      }
       demand(c.controls && typeof c.controls === 'object' && !Array.isArray(c.controls))
       for (const [k, v] of Object.entries(c.controls)) {
         demand(

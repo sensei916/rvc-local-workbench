@@ -39,7 +39,7 @@ const targets = [
   ['linux', 'arm64', 'Vela-Linux-ARM64'],
 ]
 mkdirSync(out, { recursive: true })
-cpSync('dist', join(out, 'studio-next'), { recursive: true })
+cpSync('dist', join(out, 'studio-3'), { recursive: true })
 copyFileSync(join(info[0], 'LICENSE'), join(out, 'Go-LICENSE.txt'))
 copyFileSync(join(info[0], 'PATENTS'), join(out, 'Go-PATENTS.txt'))
 copyFileSync('scripts/preview.go', join(out, 'preview.go'))

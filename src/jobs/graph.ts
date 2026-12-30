@@ -11,8 +11,9 @@ import {
   type Bounce,
   type Source,
 } from '../timeline/model'
-import { digest, cacheGet, cachePut, verifiedBlob } from '../projects/store'
-import { readAudio, storeNative, mixDown } from '../workers/studio'
+import { digest, cacheGet, cachePut } from '../projects/store'
+import { readExcerpt, storeNative, mixDown, verifyWaves } from '../workers/studio'
+import { mixBudget, requireOutputSize } from '../projects/budget'
 import { events } from '../engine/runtime/worker'
 
 import { pinRevisions, graph, type Node } from './core'
@@ -28,7 +29,8 @@ export async function approval(plan: DownloadConsent | null, opts: RenderHooks) 
   opts.signal?.throwIfAborted()
   return plan.keys
 }
-const stageVersion = 'resonance-2.0.0/400-40-100/rvc-4'
+import { rangeRender } from './rangeRender'
+import { buildVersion as stageVersion } from './renderGraph'
 export async function renderProject(
   e: VoiceStudioAdapter,
   p: Project,
@@ -45,7 +47,9 @@ export async function renderProject(
   let allowed: string[] = [],
     cached = 0,
     done = 0
-  const n = slots.length,
+  const work = (c: (typeof slots)[number]) =>
+    ((c.until - c.from) / sourceOf(p, c).rate) * (c.mode === 'song' ? 1.8 : 1)
+  const n = slots.reduce((n, c) => n + work(c), 0),
     share = n ? 0.8 : 0
   const nodes: Node[] = []
   const seen = new Map<string, NativeResult>()
@@ -60,9 +64,12 @@ export async function renderProject(
         : null,
     })
   }
-  const gpu = slots.length && (await e.probeGPU?.())
+  const models = ids.length ? await e.listModels() : []
+  const budget = mixBudget(p, models)
+  if (budget) requireOutputSize(budget.frames)
+  const gpu = slots.some((c) => !c.voice.startsWith('aurora-')) && (await e.probeGPU?.())
   const provider = gpu ? 'webgpu-f32' : 'wasm-f32/' + (e.getCapabilities().threads ?? 1)
-  const roster = new Map((ids.length ? await e.listModels() : []).map((v) => [v.id, v]))
+  const roster = new Map(models.map((v) => [v.id, v]))
   nodes.push({
     id: 'access',
     depends: [],
@@ -75,11 +82,12 @@ export async function renderProject(
     },
   })
   let previous: { id: string; buffer: AudioBuffer } | undefined
-  const raw = async (s: Source) => {
-    if (previous?.id === s.id) return previous.buffer
+  const raw = async (s: Source, from: number, until: number) => {
+    const id = s.id + '/' + from + '/' + until
+    if (previous?.id === id) return previous.buffer
     previous = undefined
-    const buffer = await readAudio(s, { signal: opts.signal })
-    previous = { id: s.id, buffer }
+    const buffer = await readExcerpt(s, from, until, { signal: opts.signal })
+    previous = { id, buffer }
     return buffer
   }
   for (const c of slots) {
@@ -110,26 +118,63 @@ export async function renderProject(
           try {
             if (hit.key !== key || hit.revision !== access || hit.vocal.rate !== v.rate)
               throw Error('STALE')
-            await verifiedBlob(hit.vocal.id)
-            if (hit.backing) await verifiedBlob(hit.backing.id)
+            await verifyWaves(hit.backing ? [hit.vocal, hit.backing] : [hit.vocal], {
+              signal: opts.signal,
+            })
           } catch {
+            check()
             hit = undefined
           }
         }
-        const onProgress = report((share * done) / n, share / n)
+        const onProgress = report((share * done) / n, (share * work(c)) / n)
         if (hit) {
           parts[c.id] = hit
           cached++
           events({ onProgress })('done', 1, 'cache · ' + c.name)
         } else {
           check()
-          const input = await raw(s)
+          const max =
+            ((globalThis.navigator as Navigator & { deviceMemory?: number })?.deviceMemory ?? 4) < 4
+              ? 12
+              : 24
+          if (c.until - c.from > s.rate * max) {
+            const range = await rangeRender(
+              e,
+              c,
+              s,
+              access,
+              v.rate,
+              provider,
+              allowed,
+              onProgress,
+              opts.signal,
+              opts.checkpoint,
+            )
+            check()
+            const item = {
+              key,
+              ...range.stored,
+              parameters: range.params,
+              provider: range.provider,
+              voice: c.voice,
+              revision: access,
+            }
+            parts[c.id] = item
+            seen.set(key, item)
+            cached += range.hits
+            if (!gpu || range.provider === 'WebGPU')
+              await cachePut(memoKey, item, JSON.stringify(item).length * 2)
+            done += work(c)
+            return
+          }
+          const offset = Math.max(0, c.from - s.rate)
+          const input = await raw(s, offset, Math.min(s.length, c.until + s.rate))
           const req = {
             input,
             modelId: c.voice,
             scene: c.scene,
             overrides: c.controls,
-            clipRangeSec: [c.from / s.rate, c.until / s.rate] as const,
+            clipRangeSec: [(c.from - offset) / s.rate, (c.until - offset) / s.rate] as const,
             pitchSteps: pitchPlan(c, s),
             signal: opts.signal,
             onProgress,
@@ -156,16 +201,17 @@ export async function renderProject(
             key,
             ...stored,
             parameters: result.params,
+            provider: result.provider,
             voice: c.voice,
             revision: access,
           }
           parts[c.id] = item
           seen.set(key, item)
           // Never cache a provider fallback under an accelerated key.
-          if (!gpu || result.provider === 'WebGPU')
+          if (!gpu || c.voice.startsWith('aurora-') || result.provider === 'WebGPU')
             await cachePut(memoKey, item, JSON.stringify(item).length * 2)
         }
-        done++
+        done += work(c)
       },
     })
   }
@@ -185,9 +231,10 @@ export async function renderProject(
       let result = await cacheGet<Awaited<ReturnType<typeof mixDown>>>(cacheKey)
       if (result) {
         try {
-          for (const s of [result.master, ...result.stems]) await verifiedBlob(s.id)
+          await verifyWaves([result.master, ...result.stems], { signal: opts.signal })
           cached++
         } catch {
+          check()
           result = undefined
         }
       }

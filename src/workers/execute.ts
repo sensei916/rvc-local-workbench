@@ -1,12 +1,61 @@
+import { ChunkedPCMStore, decodeWave } from '../projects/pcm'
 import { persistTrack, verifiedBlob, loadTrack } from '../projects/store'
-import { renderTimeline, monitorArrangement } from '../engine/mix/render'
+import { renderTimeline, monitorSource, monitorArrangement } from '../engine/mix/render'
 import { analyze, envelope } from '../engine/analysis/contour'
 import { exportProject, importProject, stemPack, pack } from '../projects/archive'
 import { lufs, amp, peak, type Track } from '../engine/dsp'
 import type { Progress } from '../engine/store'
-import type { NativeResult } from '../timeline/model'
+import type { NativeResult, Source } from '../timeline/model'
 export async function execute(j: any, progress: Progress) {
   switch (j.action) {
+    case 'verify-tone':
+    case 'aurora-fit': {
+      const [{ readNetwork, convertPalette, trial }, { definition }, { sha }] = await Promise.all([
+        import('../engine/palette/spectral'),
+        import('../engine/palette/registry'),
+        import('../engine/assets/download'),
+      ])
+      const bytes = await j.blob.arrayBuffer(),
+        spec = definition(j.id)
+      if ((await sha(bytes)) !== spec.hash) throw Error('AFM SHA-256')
+      const net = readNetwork(bytes, spec.index)
+      if (j.action === 'verify-tone') return trial(net, progress)
+      return convertPalette(j.input, net, j.options, progress)
+    }
+    case 'verify-waves': {
+      const sources: Source[] = j.sources
+      const bytes = sources.reduce((n, s) => n + 44 + 4 * s.channels * s.length, 0)
+      const result: Blob[] = []
+      let done = 0,
+        last = 0
+      for (const s of sources) {
+        const file = await verifiedBlob(s.id, (p, n) => {
+          const now = performance.now()
+          if (p === n || !last || now - last >= 100) {
+            progress('verify', (done + p) / bytes, s.name, done + p, bytes)
+            last = now
+          }
+        })
+        if (file.size !== 44 + 4 * s.channels * s.length) throw Error('ASSET LENGTH')
+        done += file.size
+        result.push(file)
+      }
+      return result
+    }
+    case 'encode-file':
+      return (await import('../engine/mix/encode-stream')).streamEncoded(
+        j.source,
+        j.codec,
+        progress,
+      )
+    case 'artwork':
+      return (await import('../engine/mix/encode-stream')).artworkEnvelope(j.source)
+    case 'wave':
+      return decodeWave(j.file, j.name, progress)
+    case 'integer':
+      return (await ChunkedPCMStore.open(j.source)).integer(j.bits, progress, j.dither)
+    case 'excerpt':
+      return loadTrack(j.source, j.from, j.until)
     case 'store':
       return persistTrack(j.input, j.name, j.category)
     case 'read':
@@ -14,7 +63,9 @@ export async function execute(j: any, progress: Progress) {
     case 'analysis':
       return analyze(j.source)
     case 'peaks':
-      return envelope(await loadTrack(j.source), j.span, j.from, j.until)
+      return { ...envelope(await loadTrack(j.source, j.from, j.until), j.span), offset: j.from }
+    case 'monitor-source':
+      return monitorSource(j.project, progress)
     case 'monitor':
       return monitorArrangement(j.project, progress)
     case 'mix':
@@ -49,6 +100,8 @@ export async function execute(j: any, progress: Progress) {
         b.raw.flatMap((v: NativeResult) => (v.backing ? [v.vocal, v.backing] : [v.vocal])),
       )
     }
+    case 'join':
+      return (await import('../engine/mix/stitch')).stitch(j.slices, j.length, j.name, progress)
     case 'native': {
       const vocal = await persistTrack(
         { rate: j.rate, channels: [j.vocal] },

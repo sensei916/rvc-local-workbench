@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
+import { commandIds } from './scripts/control-id'
 const staticFiles: Record<string, string> = {}
 for (const ext of ['js'])
   staticFiles['espeak-ng.' + ext] = '@echogarden/espeak-ng-emscripten/espeak-ng.' + ext
@@ -20,6 +21,7 @@ export default defineConfig({
     conditions: ['onnxruntime-web-use-extern-wasm', 'module', 'browser', 'development|production'],
   },
   plugins: [
+    commandIds(),
     react(),
     tailwindcss(),
     {
