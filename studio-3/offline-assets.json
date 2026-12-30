@@ -1,5 +1,5 @@
 {
-  "release": "b38c12d1d6873b048cb6b5",
+  "release": "630197a85ce7b1e6c32ef6",
   "entries": [
     {
       "name": "LICENSE-liquid-glass.txt",
@@ -12,9 +12,9 @@
       "sha256": "ebb634fc049b39c28b885ef9cab79e231ca7a63d087508a14a6d7de83c4ab10f"
     },
     {
-      "name": "assets/App-k5ZnOrfR.js",
-      "bytes": 237892,
-      "sha256": "48f9be8fded7aebcb0ce79108fa9f7a54ba6f842e1039f66008a5bb3fdadd558"
+      "name": "assets/App-z9AkUudP.js",
+      "bytes": 240357,
+      "sha256": "a9673c448d4f1028645032242e12367acef897f78665c80e2a4d2f8b032d3de3"
     },
     {
       "name": "assets/classic-B3szgNaG.js",
@@ -67,14 +67,14 @@
       "sha256": "e732c0c9b3a8e4edbf0582d1ed7a076d91bd7edc58d1f70e6d977a74c2e34a03"
     },
     {
+      "name": "assets/index-ClUaVCJR.js",
+      "bytes": 1269,
+      "sha256": "2b2923e42fff14005d51a4eeed483a50daf27aabc63bc159cb1ec022c96fcc6f"
+    },
+    {
       "name": "assets/index-DR4Lj546.js",
       "bytes": 201405,
       "sha256": "6c539f940e4ea9e2a42f96eacefffa5611b10f06326cf1ab763ef9368651ba9d"
-    },
-    {
-      "name": "assets/index-yOUT-dYZ.js",
-      "bytes": 1269,
-      "sha256": "f2f86122605c0f08d19380c10d565642ef4cf6ae596bd3ee189a8ed820d95a3c"
     },
     {
       "name": "assets/infer-DaHYibfZ.js",
@@ -129,7 +129,7 @@
     {
       "name": "index.html",
       "bytes": 1967,
-      "sha256": "66016bb77bcc93bb07dc965e6b7b4a273f2bce5a02a676eaffb8141690adde0a"
+      "sha256": "9b06c6cbdaf0059adcdcfe1d6e42488bfbe0a42c84fb6311f615abbf90d80d8f"
     },
     {
       "name": "licenses/AFM1-NOTES.md",
